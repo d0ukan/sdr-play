@@ -1,0 +1,338 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { SettingsPanel } from "./components/SettingsPanel";
+import { SidePanel, type HistoryEntry } from "./components/SidePanel";
+import { Spectrum } from "./components/Spectrum";
+import { TopBar } from "./components/TopBar";
+import { Waterfall } from "./components/Waterfall";
+import { frameBus } from "./lib/frameBus";
+import * as ipc from "./lib/ipc";
+import { modeInfo } from "./lib/modes";
+import { usePersistent } from "./lib/persist";
+
+const MIN_HZ = 24e6;
+const MAX_HZ = 1766e6;
+const SAMPLE_RATE = 2_400_000;
+/** Keep the VFO this far inside the captured band before recentering. */
+const EDGE_MARGIN = 0.42;
+/** Hardware center sits this far from the VFO so the signal never lands on the DC spike. */
+const DC_OFFSET = 250_000;
+/** Closer than this to the center counts as "on DC". */
+const DC_GUARD = 30_000;
+
+/** Center frequency to use for `vfo`, keeping `center` when it still fits. */
+function centerFor(vfo: number, center: number, halfBw: number): number {
+  const off = Math.abs(vfo - center);
+  if (off < DC_GUARD + halfBw || off + halfBw > SAMPLE_RATE * EDGE_MARGIN) {
+    return Math.max(MIN_HZ, vfo + DC_OFFSET);
+  }
+  return center;
+}
+
+/** Current tuner gain, sampled from the frame stream twice a second. */
+function GainReadout() {
+  const [g, setG] = useState<{ tenths: number; auto: boolean } | null>(null);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const f = frameBus.latest;
+      if (f) setG({ tenths: f.gainTenths, auto: f.autoGain });
+    }, 500);
+    return () => clearInterval(t);
+  }, []);
+  if (!g) return null;
+  return (
+    <span title="Alıcı kazancı. Otomatikte, sinyal çok güçlüyse kendiliğinden düşer.">
+      Kazanç {(g.tenths / 10).toFixed(1)} dB{g.auto ? " (oto)" : ""}
+    </span>
+  );
+}
+
+export default function App() {
+  const [devices, setDevices] = useState<ipc.DeviceInfo[]>([]);
+  const [deviceIndex, setDeviceIndex] = useState(0);
+  const [running, setRunning] = useState(false);
+  const [info, setInfo] = useState<ipc.StartInfo | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [fps, setFps] = useState(0);
+  const frameCount = useRef(0);
+  const [calls, setCalls] = useState<ipc.CallInfo[]>([]);
+  const [quality, setQuality] = useState<ipc.QualityInfo | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const seenCalls = useRef(new Set<string>());
+  const vfoRef = useRef(0);
+  const [recStart, setRecStart] = useState<number | null>(null);
+  const [now, setNow] = useState(Date.now());
+
+  // Persisted user settings
+  const [vfoHz, setVfoHz] = usePersistent("vfoHz", 446_006_250);
+  const [centerHz, setCenterHz] = usePersistent("centerHz", 446_006_250);
+  const [mode, setModeState] = usePersistent<ipc.Mode>("mode", "nfm");
+  const [step, setStep] = usePersistent("step", 12_500);
+  const [volume, setVolumeState] = usePersistent("volume", 0.5);
+  const [squelch, setSquelchState] = usePersistent<number | null>("squelch", null);
+  const [gain, setGainState] = usePersistent<number | null>("gain", null);
+  const [ppm, setPpmState] = usePersistent("ppm", 0);
+  const [fftSize, setFftSizeState] = usePersistent("fftSize", 2048);
+  const [dbMin, setDbMin] = usePersistent("dbMin", -60);
+  const [dbMax, setDbMax] = usePersistent("dbMax", -10);
+
+  vfoRef.current = vfoHz;
+
+  // Close the settings popover on a click outside it (or Escape).
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as Element).closest?.(".settings, .gear")) setSettingsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setSettingsOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [settingsOpen]);
+
+  const report = (e: unknown) => setMessage(String(e));
+
+  const refreshDevices = useCallback(() => {
+    ipc.listDevices().then(setDevices).catch(report);
+  }, []);
+
+  useEffect(() => {
+    refreshDevices();
+    const unlisten = ipc.onEngineMessage(({ message, fatal }) => {
+      setMessage(message);
+      if (fatal) setRunning(false);
+    });
+    const unlistenCalls = ipc.onDecoderCalls((list) => {
+      setCalls(list);
+      // Log each new active call once (key = who talked to whom on which slot).
+      const fresh: HistoryEntry[] = [];
+      const active = new Set<string>();
+      for (const c of list) {
+        if (!c.active || !(c.talkgroup || c.source)) continue;
+        const key = `${c.protocol}|${c.slot}|${c.talkgroup}|${c.source}`;
+        active.add(key);
+        if (!seenCalls.current.has(key)) {
+          fresh.push({ ...c, time: new Date().toLocaleTimeString("tr-TR"), freqHz: vfoRef.current });
+        }
+      }
+      seenCalls.current = active;
+      if (fresh.length) setHistory((h) => [...fresh, ...h].slice(0, 30));
+    });
+    const unlistenQuality = ipc.onDecoderQuality(setQuality);
+    const counter = frameBus.subscribe(() => frameCount.current++);
+    const timer = setInterval(() => {
+      setFps(frameCount.current);
+      frameCount.current = 0;
+      setNow(Date.now());
+    }, 1000);
+    return () => {
+      unlisten.then((u) => u());
+      unlistenCalls.then((u) => u());
+      unlistenQuality.then((u) => u());
+      counter();
+      clearInterval(timer);
+    };
+  }, [refreshDevices]);
+
+  const whenRunning = (fn: () => Promise<void>) => {
+    if (running) fn().catch(report);
+  };
+
+  const start = async () => {
+    setMessage(null);
+    const center = centerFor(vfoHz, centerHz, modeInfo(mode).bandwidth / 2);
+    setCenterHz(center);
+    try {
+      const i = await ipc.start(
+        {
+          deviceIndex,
+          centerHz: center,
+          vfoOffsetHz: vfoHz - center,
+          sampleRate: SAMPLE_RATE,
+          gain,
+          ppm,
+          fftSize,
+          fps: 25,
+          mode,
+          squelchDb: squelch,
+          volume,
+          audio: true,
+        },
+        (f) => frameBus.push(f),
+      );
+      setInfo(i);
+      setRunning(true);
+    } catch (e) {
+      report(e);
+      refreshDevices();
+    }
+  };
+
+  const stop = async () => {
+    await ipc.stop().catch(report);
+    setRunning(false);
+    setCalls([]);
+    setQuality(null);
+    setRecStart(null);
+  };
+
+  /** Moves the listening frequency; recenters the hardware only when the VFO nears the band edge. */
+  const tune = (hz: number, snap = false) => {
+    let vfo = Math.min(MAX_HZ, Math.max(MIN_HZ, Math.round(hz)));
+    if (snap) vfo = Math.round(vfo / step) * step;
+    const center = centerFor(vfo, centerHz, modeInfo(mode).bandwidth / 2);
+    setVfoHz(vfo);
+    setCenterHz(center);
+    whenRunning(() => ipc.setTuning(center, vfo - center));
+  };
+
+  const changeMode = (m: ipc.Mode) => {
+    setModeState(m);
+    setStep(modeInfo(m).step);
+    whenRunning(() => ipc.setMode(m));
+  };
+
+  const autoLevel = () => {
+    const f = frameBus.latest;
+    if (!f) return;
+    const sorted = Array.from(f.bins).sort((a, b) => a - b);
+    const floor = sorted[Math.floor(sorted.length * 0.2)];
+    const peak = sorted[sorted.length - 1];
+    setDbMin(Math.floor((floor - 5) / 5) * 5);
+    setDbMax(Math.ceil((Math.max(peak, floor + 30) + 5) / 5) * 5);
+  };
+
+  const toggleRecording = async () => {
+    try {
+      if (recStart !== null) {
+        await ipc.stopRecording();
+        setRecStart(null);
+      } else {
+        const path = await ipc.startRecording(centerHz, vfoHz - centerHz);
+        setRecStart(Date.now());
+        setMessage(`Ham sinyal kaydediliyor: ${path}`);
+      }
+    } catch (e) {
+      report(e);
+    }
+  };
+
+  const canStart = devices.length > 0;
+
+  return (
+    <div className="app">
+      <TopBar
+        running={running}
+        canStart={canStart}
+        onStart={start}
+        onStop={stop}
+        vfoHz={vfoHz}
+        step={step}
+        onTune={(hz) => tune(hz)}
+        mode={mode}
+        onMode={changeMode}
+        volume={volume}
+        onVolume={(v) => {
+          setVolumeState(v);
+          whenRunning(() => ipc.setVolume(v));
+        }}
+        squelch={squelch}
+        onSquelch={(s) => {
+          setSquelchState(s);
+          whenRunning(() => ipc.setSquelch(s));
+        }}
+        settingsOpen={settingsOpen}
+        onToggleSettings={() => {
+          if (!settingsOpen) refreshDevices();
+          setSettingsOpen(!settingsOpen);
+        }}
+      />
+      {settingsOpen && (
+        <SettingsPanel
+          devices={devices}
+          deviceIndex={deviceIndex}
+          onDeviceIndex={setDeviceIndex}
+          running={running}
+          step={step}
+          onStep={setStep}
+          gains={info?.gains ?? []}
+          gain={gain}
+          onGain={(g) => {
+            setGainState(g);
+            whenRunning(() => ipc.setGain(g));
+          }}
+          ppm={ppm}
+          onPpm={(p) => {
+            setPpmState(p);
+            whenRunning(() => ipc.setPpm(p));
+          }}
+          fftSize={fftSize}
+          onFftSize={(n) => {
+            setFftSizeState(n);
+            whenRunning(() => ipc.setFftSize(n));
+          }}
+          dbMin={dbMin}
+          dbMax={dbMax}
+          onDbRange={(min, max) => {
+            if (max > min) {
+              setDbMin(min);
+              setDbMax(max);
+            }
+          }}
+          onAutoLevel={autoLevel}
+        />
+      )}
+      <div className="main">
+        <div className="display">
+          {!running && (
+            <div className="overlay">
+              {canStart ? "Başlamak için ▶ Başlat'a bas" : "SDR bulunamadı. Takılı olduğundan emin ol, sonra ⚙ Ayarlar'ı aç."}
+            </div>
+          )}
+          <Spectrum
+            dbMin={dbMin}
+            dbMax={dbMax}
+            channelBw={modeInfo(mode).bandwidth}
+            onTune={(hz) => tune(hz, true)}
+            onStepTune={(d) => tune(vfoHz + d * step)}
+          />
+          <Waterfall dbMin={dbMin} dbMax={dbMax} onTune={(hz) => tune(hz, true)} />
+        </div>
+        <SidePanel
+          running={running}
+          vfoHz={vfoHz}
+          mode={mode}
+          squelch={squelch}
+          calls={calls}
+          quality={quality}
+          history={history}
+          onTune={(hz) => tune(hz)}
+        />
+      </div>
+      <div className="statusbar">
+        <span className={running ? "dot on" : "dot"} />
+        <span>{running ? "Çalışıyor" : "Durdu"}</span>
+        {info && <span>{devices[deviceIndex]?.product || "SDR"} · {info.tuner}</span>}
+        {running && <span>{fps} fps</span>}
+        {running && <GainReadout />}
+        {running && (
+          <button
+            className={recStart !== null ? "rec on" : "rec"}
+            onClick={toggleRecording}
+            title="Ham sinyali (IQ) dosyaya kaydeder; test ve inceleme için"
+          >
+            {recStart !== null ? `■ Kaydı durdur (${Math.round((now - recStart) / 1000)} sn)` : "● Kaydet"}
+          </button>
+        )}
+        {message && (
+          <span className="message" onClick={() => setMessage(null)} title="Kapatmak için tıkla">
+            {message}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

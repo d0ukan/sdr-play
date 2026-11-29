@@ -1,0 +1,28 @@
+pub mod audio;
+pub mod decoder;
+pub mod device;
+pub mod dsp;
+pub mod engine;
+
+mod commands;
+
+pub fn run() {
+    tauri::Builder::default()
+        .manage(commands::AppState::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::list_devices,
+            commands::start,
+            commands::stop,
+            commands::set_tuning,
+            commands::set_gain,
+            commands::set_ppm,
+            commands::set_fft_size,
+            commands::set_mode,
+            commands::set_squelch,
+            commands::set_volume,
+            commands::start_recording,
+            commands::stop_recording,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running sdr-play");
+}

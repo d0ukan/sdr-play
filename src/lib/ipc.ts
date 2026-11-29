@@ -1,0 +1,125 @@
+// Typed wrappers around the Rust commands.
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Mode = "nfm" | "am" | "wfm" | "digital";
+
+/** One slot's call as reported by the digital decoder. */
+export interface CallInfo {
+  slot: number;
+  active: boolean;
+  protocol: string;
+  talkgroup: string;
+  source: string;
+  accessKind: string;
+  accessValue: string;
+  encrypted: boolean;
+  emergency: boolean;
+  elapsedMs: number;
+}
+
+export interface DeviceInfo {
+  index: number;
+  name: string;
+  manufacturer: string;
+  product: string;
+  serial: string;
+}
+
+export interface StartConfig {
+  deviceIndex: number;
+  centerHz: number;
+  vfoOffsetHz: number;
+  sampleRate: number;
+  /** Tenths of a dB; null = auto. */
+  gain: number | null;
+  ppm: number;
+  fftSize: number;
+  fps: number;
+  mode: Mode;
+  /** dBFS; null = squelch off. */
+  squelchDb: number | null;
+  volume: number;
+  audio: boolean;
+}
+
+export interface StartInfo {
+  tuner: string;
+  /** Tenths of a dB. */
+  gains: number[];
+  sampleRate: number;
+}
+
+export interface Frame {
+  centerHz: number;
+  sampleRate: number;
+  vfoOffsetHz: number;
+  channelDb: number;
+  squelchOpen: boolean;
+  /** Tuner gain, tenths of a dB. */
+  gainTenths: number;
+  autoGain: boolean;
+  bins: Float32Array; // dBFS, lowest frequency first
+}
+
+const HEADER_LEN = 24;
+
+/** Must match `engine::Frame::to_bytes`. */
+function parseFrame(buf: ArrayBuffer): Frame {
+  const v = new DataView(buf);
+  return {
+    centerHz: v.getUint32(0, true),
+    sampleRate: v.getUint32(4, true),
+    vfoOffsetHz: v.getInt32(8, true),
+    channelDb: v.getFloat32(12, true),
+    squelchOpen: (v.getUint32(16, true) & 1) === 1,
+    autoGain: (v.getUint32(16, true) & 2) === 2,
+    gainTenths: v.getInt32(20, true),
+    bins: new Float32Array(buf.slice(HEADER_LEN)),
+  };
+}
+
+export const listDevices = () => invoke<DeviceInfo[]>("list_devices");
+
+export function start(config: StartConfig, onFrame: (f: Frame) => void): Promise<StartInfo> {
+  const channel = new Channel<ArrayBuffer>();
+  channel.onmessage = (msg) => onFrame(parseFrame(msg));
+  return invoke<StartInfo>("start", { args: config, onFrame: channel });
+}
+
+export const stop = () => invoke<void>("stop");
+export const setTuning = (centerHz: number, vfoOffsetHz: number) =>
+  invoke<void>("set_tuning", { centerHz: Math.round(centerHz), vfoOffsetHz: Math.round(vfoOffsetHz) });
+export const setGain = (gain: number | null) => invoke<void>("set_gain", { gain });
+export const setPpm = (ppm: number) => invoke<void>("set_ppm", { ppm });
+export const setFftSize = (size: number) => invoke<void>("set_fft_size", { size });
+export const setMode = (mode: Mode) => invoke<void>("set_mode", { mode });
+export const setSquelch = (squelchDb: number | null) => invoke<void>("set_squelch", { squelchDb });
+/** Returns the file path being written. */
+export const startRecording = (centerHz: number, vfoOffsetHz: number) =>
+  invoke<string>("start_recording", { centerHz: Math.round(centerHz), vfoOffsetHz: Math.round(vfoOffsetHz) });
+export const stopRecording = () => invoke<void>("stop_recording");
+export const setVolume =(volume: number) => invoke<void>("set_volume", { volume });
+
+export interface EngineMessage {
+  message: string;
+  /** The receiver stopped. */
+  fatal: boolean;
+}
+
+/** Live decode quality; fields are null when not measured for the current protocol. */
+export interface QualityInfo {
+  /** Share of voice frames that passed FEC, percent. */
+  voiceOkPct: number | null;
+  /** Voice bit error rate, percent (P25). */
+  berPct: number | null;
+}
+
+export const onDecoderQuality = (cb: (q: QualityInfo) => void): Promise<UnlistenFn> =>
+  listen<QualityInfo>("decoder-quality", (e) => cb(e.payload));
+
+export const onDecoderCalls =(cb: (calls: CallInfo[]) => void): Promise<UnlistenFn> =>
+  listen<CallInfo[]>("decoder-calls", (e) => cb(e.payload));
+
+export const onEngineMessage =(cb: (m: EngineMessage) => void): Promise<UnlistenFn> =>
+  listen<EngineMessage>("engine-message", (e) => cb(e.payload));

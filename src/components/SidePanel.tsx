@@ -1,0 +1,130 @@
+import { useEffect, useState } from "react";
+import type { CallInfo, Mode, QualityInfo } from "../lib/ipc";
+import { frameBus } from "../lib/frameBus";
+import { formatMHz } from "../lib/format";
+import { modeInfo } from "../lib/modes";
+
+const METER_MIN = -80;
+const METER_MAX = 0;
+
+export interface HistoryEntry extends CallInfo {
+  time: string;
+  freqHz: number;
+}
+
+interface Props {
+  running: boolean;
+  vfoHz: number;
+  mode: Mode;
+  squelch: number | null;
+  calls: CallInfo[];
+  quality: QualityInfo | null;
+  history: HistoryEntry[];
+  onTune: (hz: number) => void;
+}
+
+const pct = (db: number) => Math.min(100, Math.max(0, ((db - METER_MIN) / (METER_MAX - METER_MIN)) * 100));
+
+/** "DMR" / "P25p1" -> short readable protocol name. */
+export const protoName = (p: string) => (p.startsWith("P25") ? "P25" : p || "Dijital");
+
+const accessText = (c: CallInfo) => (c.accessKind ? `${c.accessKind} ${c.accessValue}` : "");
+
+/** Green / amber / red by how badly errors hurt voice. */
+const berClass = (ber: number) => (ber < 2 ? "q-good" : ber < 5 ? "q-mid" : "q-bad");
+const okClass = (ok: number) => (ok >= 95 ? "q-good" : ok >= 80 ? "q-mid" : "q-bad");
+
+function QualityLine({ q }: { q: QualityInfo }) {
+  if (q.berPct === null && q.voiceOkPct === null) return null;
+  return (
+    <div className="quality" title="Konuşma sırasındaki çözme kalitesi">
+      {q.berPct !== null && (
+        <span className={berClass(q.berPct)}>BER {q.berPct.toFixed(1)}%</span>
+      )}
+      {q.voiceOkPct !== null && (
+        <span className={okClass(q.voiceOkPct)}>Sağlam kare %{q.voiceOkPct.toFixed(0)}</span>
+      )}
+    </div>
+  );
+}
+
+export function SidePanel({ running, vfoHz, mode, squelch, calls, quality, history, onTune }: Props) {
+  // Sample the frame bus at ~8 Hz; enough for a readable meter without re-rendering at 25 fps.
+  const [level, setLevel] = useState<{ db: number; open: boolean } | null>(null);
+  useEffect(() => {
+    const t = setInterval(() => {
+      const f = frameBus.latest;
+      setLevel(running && f ? { db: f.channelDb, open: f.squelchOpen } : null);
+    }, 125);
+    return () => clearInterval(t);
+  }, [running]);
+
+  const digital = mode === "digital";
+  const shown = calls.filter((c) => c.protocol || c.talkgroup || c.source);
+  const badge = digital && shown[0] ? protoName(shown[0].protocol) : modeInfo(mode).label;
+
+  return (
+    <aside className="side">
+      <section className="card now">
+        <div className="card-head">
+          <span>Şu an</span>
+          <span className="badge">{badge}</span>
+        </div>
+        <div className="now-freq">{formatMHz(vfoHz, 4)} <small>MHz</small></div>
+        <div className="meter" title="Kanal sinyal seviyesi">
+          <div className={level?.open ? "meter-fill open" : "meter-fill"} style={{ width: `${level ? pct(level.db) : 0}%` }} />
+          {squelch !== null && !digital && (
+            <div className="meter-mark" style={{ left: `${pct(squelch)}%` }} title="Squelch eşiği" />
+          )}
+        </div>
+        <div className="now-sub">
+          {!running && "Durdu"}
+          {running && level && !digital && <>Sinyal {level.db.toFixed(0)} dB · {level.open ? "ses açık" : "sessiz"}</>}
+          {running && level && digital && <>Sinyal {level.db.toFixed(0)} dB</>}
+        </div>
+
+        {digital && running && shown.length === 0 && <p className="hint">Dijital yayın bekleniyor…</p>}
+        {digital &&
+          shown.map((c) => (
+            <div key={c.slot} className={c.active ? "call active" : "call"}>
+              <div className="call-main">
+                {c.talkgroup ? `TG ${c.talkgroup}` : "TG ?"}
+                {c.source && <span> · ID {c.source}</span>}
+              </div>
+              <div className="call-sub">
+                {protoName(c.protocol)}
+                {c.slot > 0 && c.protocol === "DMR" && ` · Slot ${c.slot}`}
+                {accessText(c) && ` · ${accessText(c)}`}
+                {!c.active && " · bitti"}
+              </div>
+              {c.active && quality && <QualityLine q={quality} />}
+              {c.encrypted && <div className="call-warn">Şifreli: ses çözülemez</div>}
+              {c.emergency && <div className="call-warn">ACİL DURUM</div>}
+            </div>
+          ))}
+      </section>
+
+      {digital && (
+        <section>
+          <div className="section-title">Son çağrılar</div>
+          {history.length === 0 && <p className="hint">Henüz çağrı yok.</p>}
+          <div className="list">
+            {history.map((h, i) => (
+              <button key={i} className="list-row" onClick={() => onTune(h.freqHz)} title="Bu frekansa git">
+                <span className="mono">{h.time}</span>
+                <span>{protoName(h.protocol)}</span>
+                <span>TG {h.talkgroup || "?"}</span>
+                <span className="muted">{h.source}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="found">
+        <div className="section-title">Bulunanlar</div>
+        <p className="hint">Tarama yapınca aktif frekanslar burada listelenir.</p>
+      </section>
+    </aside>
+  );
+}

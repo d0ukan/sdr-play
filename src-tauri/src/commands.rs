@@ -1,0 +1,154 @@
+//! Tauri commands exposed to the UI.
+
+use crate::device::{self, DeviceInfo, RtlSdr};
+use crate::dsp::demod::Mode;
+use crate::engine::{Command, Engine, EngineConfig};
+use serde::{Deserialize, Serialize};
+use crate::decoder::ApiEvent;
+use std::sync::{Arc, Mutex};
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Emitter, State};
+
+#[derive(Default)]
+pub struct AppState {
+    engine: Mutex<Option<Engine>>,
+}
+
+impl AppState {
+    fn send(&self, cmd: Command) -> Result<(), String> {
+        let guard = self.engine.lock().unwrap();
+        match guard.as_ref() {
+            Some(e) if e.is_running() => e.send(cmd),
+            _ => Err("receiver is not running".into()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartArgs {
+    pub device_index: u32,
+    #[serde(flatten)]
+    pub config: EngineConfig,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartInfo {
+    pub tuner: String,
+    /// Tenths of a dB.
+    pub gains: Vec<i32>,
+    pub sample_rate: u32,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EngineMessage {
+    message: String,
+    fatal: bool,
+}
+
+#[tauri::command]
+pub fn list_devices() -> Vec<DeviceInfo> {
+    device::list_devices()
+}
+
+#[tauri::command]
+pub fn start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    args: StartArgs,
+    on_frame: Channel,
+) -> Result<StartInfo, String> {
+    let mut guard = state.engine.lock().unwrap();
+    // Close any previous session first so the device is free.
+    *guard = None;
+
+    let dev = RtlSdr::open(args.device_index)?;
+    let tuner = dev.tuner_name().to_string();
+    let gains = dev.tuner_gains();
+    let sample_rate = args.config.sample_rate;
+
+    let calls_app = app.clone();
+    let engine = Engine::start(
+        dev,
+        args.config,
+        Box::new(move |frame| {
+            let _ = on_frame.send(InvokeResponseBody::Raw(frame.to_bytes()));
+        }),
+        Box::new(move |message, fatal| {
+            let _ = app.emit("engine-message", EngineMessage { message, fatal });
+        }),
+        Arc::new(move |ev: ApiEvent| {
+            let _ = match ev {
+                ApiEvent::Calls(calls) => calls_app.emit("decoder-calls", calls),
+                ApiEvent::Quality(q) => calls_app.emit("decoder-quality", q),
+            };
+        }),
+    )?;
+    *guard = Some(engine);
+    Ok(StartInfo { tuner, gains, sample_rate })
+}
+
+#[tauri::command]
+pub fn stop(state: State<'_, AppState>) {
+    *state.engine.lock().unwrap() = None;
+}
+
+#[tauri::command]
+pub fn set_tuning(state: State<'_, AppState>, center_hz: u32, vfo_offset_hz: i32) -> Result<(), String> {
+    state.send(Command::SetTuning { center_hz, vfo_offset_hz })
+}
+
+#[tauri::command]
+pub fn set_gain(state: State<'_, AppState>, gain: Option<i32>) -> Result<(), String> {
+    state.send(Command::SetGain(gain))
+}
+
+#[tauri::command]
+pub fn set_ppm(state: State<'_, AppState>, ppm: i32) -> Result<(), String> {
+    state.send(Command::SetPpm(ppm))
+}
+
+#[tauri::command]
+pub fn set_fft_size(state: State<'_, AppState>, size: usize) -> Result<(), String> {
+    state.send(Command::SetFftSize(size))
+}
+
+#[tauri::command]
+pub fn set_mode(state: State<'_, AppState>, mode: Mode) -> Result<(), String> {
+    state.send(Command::SetMode(mode))
+}
+
+#[tauri::command]
+pub fn set_squelch(state: State<'_, AppState>, squelch_db: Option<f32>) -> Result<(), String> {
+    state.send(Command::SetSquelch(squelch_db))
+}
+
+/// Starts a raw I/Q recording. The file name carries the tuning so it can be replayed:
+/// `<center_hz>_<vfo_offset_hz>_<unix_time>.iq` (u8 interleaved, sample rate 2.4 MS/s).
+#[tauri::command]
+pub fn start_recording(state: State<'_, AppState>, center_hz: u32, vfo_offset_hz: i32) -> Result<String, String> {
+    let dir = std::env::var("SDR_PLAY_REC_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("recordings"));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = dir.join(format!("{center_hz}_{vfo_offset_hz}_{ts}.iq"));
+    let shown = std::fs::canonicalize(&dir).unwrap_or(dir).join(path.file_name().unwrap());
+    state.send(Command::StartRecording(path))?;
+    Ok(shown.display().to_string().trim_start_matches(r"\\?\").to_string())
+}
+
+#[tauri::command]
+pub fn stop_recording(state: State<'_, AppState>) -> Result<(), String> {
+    state.send(Command::StopRecording)
+}
+
+#[tauri::command]
+pub fn set_volume(state: State<'_, AppState>, volume: f32) -> Result<(), String> {
+    state.send(Command::SetVolume(volume))
+}
