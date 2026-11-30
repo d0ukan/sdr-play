@@ -163,8 +163,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 .found-row.current { background: #0c2333; }
 .found-main {
   flex: 1;
+  min-width: 0;
   display: grid;
-  grid-template-columns: 74px 34px 1fr auto;
+  grid-template-columns: 70px 1fr;
   gap: 6px;
   text-align: left;
   background: transparent;
@@ -175,6 +176,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 }
 .found-main:hover { background: var(--panel-2); }
 .found-main .proto { color: var(--accent); }
+.found-main .found-meta { grid-column: 1 / -1; white-space: nowrap; font-size: 11px; }
+.settings-head { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border); color: var(--text); font-weight: 500; }
+.settings-head small { color: var(--faint); font-weight: 400; }
 .icon.lock { padding: 2px 6px; font-size: 13px; }
 .icon.lock:hover { color: #f43f5e; }
 .section-title { display: flex; justify-content: space-between; align-items: center; }

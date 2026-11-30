@@ -113,12 +113,19 @@ export interface ScanConfig {
   rasterHz: number;
   thresholdDb: number;
   hangMs: number;
+  /** Digital mode: ignore narrow unmodulated carriers. */
+  skipCarriers: boolean;
+  /** Digital mode: what to do with a channel that never decodes. */
+  undecoded: Undecoded;
 }
+
+export type Undecoded = "skip" | "session" | "lock";
 
 export type ScanEvent =
   | { kind: "status"; state: "off" | "sweeping" | "holding"; freqHz: number }
   | { kind: "hits"; hits: { freqHz: number; levelDb: number }[] }
-  | { kind: "sweep"; durationMs: number };
+  | { kind: "sweep"; durationMs: number }
+  | { kind: "undecoded"; freqHz: number; locked: boolean };
 
 export const startScan = (config: ScanConfig) => invoke<void>("start_scan", { config });
 export const stopScan = () => invoke<void>("stop_scan");

@@ -1,4 +1,4 @@
-import type { DeviceInfo } from "../lib/ipc";
+import type { DeviceInfo, Undecoded } from "../lib/ipc";
 
 const STEPS = [1e3, 5e3, 6.25e3, 10e3, 12.5e3, 25e3, 100e3, 1e6];
 const FFT_SIZES = [1024, 2048, 4096, 8192];
@@ -21,6 +21,12 @@ interface Props {
   dbMax: number;
   onDbRange: (min: number, max: number) => void;
   onAutoLevel: () => void;
+  scanThreshold: number;
+  onScanThreshold: (db: number) => void;
+  undecoded: Undecoded;
+  onUndecoded: (u: Undecoded) => void;
+  skipCarriers: boolean;
+  onSkipCarriers: (v: boolean) => void;
 }
 
 /** Advanced settings, hidden behind the gear button. Defaults work without touching these. */
@@ -69,6 +75,30 @@ export function SettingsPanel(p: Props) {
         <span>…</span>
         <input type="number" step={5} value={p.dbMax} onChange={(e) => p.onDbRange(p.dbMin, Number(e.target.value))} />
         <button className="btn" onClick={p.onAutoLevel}>Otomatik</button>
+      </Row>
+
+      <div className="settings-head">Tarama <small>(sonraki taramada geçerli)</small></div>
+      <Row label="Hassasiyet">
+        <input
+          type="number"
+          min={4}
+          max={30}
+          value={p.scanThreshold}
+          onChange={(e) => p.onScanThreshold(Math.min(30, Math.max(4, Number(e.target.value) || 10)))}
+        />
+        <small>dB gürültü üstü (düşük = daha çok sinyal)</small>
+      </Row>
+      <Row label="Çözülemeyen sinyal">
+        <select value={p.undecoded} onChange={(e) => p.onUndecoded(e.target.value as Undecoded)}>
+          <option value="skip">5 dk atla</option>
+          <option value="session">Bu tarama boyunca atla</option>
+          <option value="lock">Kalıcı kilitle</option>
+        </select>
+        <small>Dijital</small>
+      </Row>
+      <Row label="Taşıyıcıları geç">
+        <input type="checkbox" checked={p.skipCarriers} onChange={(e) => p.onSkipCarriers(e.target.checked)} />
+        <small>Dijitalde modülasyonsuz parazitleri yok say</small>
       </Row>
     </div>
   );

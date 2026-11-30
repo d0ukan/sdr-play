@@ -84,7 +84,9 @@ export default function App() {
   const [dbMax, setDbMax] = usePersistent("dbMax", -10);
   const [bandId, setBandId] = usePersistent("scanBand", "uhf");
   const [lockouts, setLockoutsState] = usePersistent<number[]>("lockouts", []);
-  const [scanThreshold] = usePersistent("scanThresholdDb", 10);
+  const [scanThreshold, setScanThreshold] = usePersistent("scanThresholdDb", 10);
+  const [undecoded, setUndecoded] = usePersistent<ipc.Undecoded>("scanUndecoded", "skip");
+  const [skipCarriers, setSkipCarriers] = usePersistent("scanSkipCarriers", true);
 
   vfoRef.current = vfoHz;
 
@@ -147,6 +149,9 @@ export default function App() {
           setVfoHz(ev.freqHz);
           setCenterHz(ev.freqHz + 250_000);
         }
+      } else if (ev.kind === "undecoded") {
+        setFound((list) => list.map((f) => (f.freqHz === ev.freqHz ? { ...f, undecoded: true } : f)));
+        if (ev.locked) setLockoutsState((l) => (l.includes(ev.freqHz) ? l : [...l, ev.freqHz]));
       } else if (ev.kind === "sweep") {
         setSweepMs(ev.durationMs);
       } else if (ev.kind === "hits") {
@@ -277,6 +282,8 @@ export default function App() {
         rasterHz: band.rasterHz,
         thresholdDb: scanThreshold,
         hangMs: 2000,
+        skipCarriers,
+        undecoded,
       });
     } catch (e) {
       report(e);
@@ -351,6 +358,12 @@ export default function App() {
             setFftSizeState(n);
             whenRunning(() => ipc.setFftSize(n));
           }}
+          scanThreshold={scanThreshold}
+          onScanThreshold={setScanThreshold}
+          undecoded={undecoded}
+          onUndecoded={setUndecoded}
+          skipCarriers={skipCarriers}
+          onSkipCarriers={setSkipCarriers}
           dbMin={dbMin}
           dbMax={dbMax}
           onDbRange={(min, max) => {

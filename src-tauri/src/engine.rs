@@ -94,6 +94,9 @@ pub enum ScanEvent {
     /// A full pass over the band finished.
     #[serde(rename_all = "camelCase")]
     Sweep { duration_ms: u32 },
+    /// Digital mode gave up on a held channel; `locked` when it became a lockout.
+    #[serde(rename_all = "camelCase")]
+    Undecoded { freq_hz: u32, locked: bool },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -140,6 +143,10 @@ const SCAN_HOLD_OFFSET: i64 = 250_000;
 const SCAN_DIGITAL_GRACE: Duration = Duration::from_secs(4);
 /// ...and ignored for this long (usually a steady carrier or a non-voice signal).
 const SCAN_UNDECODED_SKIP: Duration = Duration::from_secs(300);
+/// "Skip for this session" (until the scan is restarted).
+const SCAN_SESSION_SKIP: Duration = Duration::from_secs(24 * 3600);
+/// Digital mode: narrower than this is a plain carrier, not a digital signal.
+const SCAN_MIN_DIGITAL_WIDTH_HZ: f64 = 2_500.0;
 
 enum ScanPhase {
     Settle(u32),
@@ -509,9 +516,15 @@ fn run(
                     } else if let Some(bins) = sc.fft.take_db() {
                         sc.skip_until.retain(|_, t| *t > now);
                         let skip = &sc.skip_until;
-                        let (_, hits) = scanner::detect(&bins, center, sample_rate, &sc.cfg, SCAN_CHANNEL_BW, |f| {
+                        let (_, mut hits) = scanner::detect(&bins, center, sample_rate, &sc.cfg, SCAN_CHANNEL_BW, |f| {
                             lockouts.contains(&f) || skip.contains_key(&f)
                         });
+                        if dec_act.is_some() && sc.cfg.skip_carriers {
+                            hits.retain(|h| {
+                                scanner::occupied_width(&bins, center, sample_rate, h.freq_hz, SCAN_CHANNEL_BW)
+                                    >= SCAN_MIN_DIGITAL_WIDTH_HZ
+                            });
+                        }
                         if !hits.is_empty() {
                             on_scan(ScanEvent::Hits {
                                 hits: hits.iter().map(|h| ScanHit { freq_hz: h.freq_hz, level_db: h.above_floor_db }).collect(),
@@ -551,7 +564,18 @@ fn run(
                     // Digital: nothing decodable here (steady carrier, analog, data) -> move on.
                     let undecoded = act0.is_some() && dec_act == act0 && now - started >= SCAN_DIGITAL_GRACE;
                     if undecoded {
-                        sc.skip_until.insert(freq, now + SCAN_UNDECODED_SKIP);
+                        let locked = sc.cfg.undecoded == scanner::Undecoded::Lock;
+                        if locked {
+                            lockouts.insert(freq);
+                        } else {
+                            let d = if sc.cfg.undecoded == scanner::Undecoded::Session {
+                                SCAN_SESSION_SKIP
+                            } else {
+                                SCAN_UNDECODED_SKIP
+                            };
+                            sc.skip_until.insert(freq, now + d);
+                        }
+                        on_scan(ScanEvent::Undecoded { freq_hz: freq, locked });
                         let hop = sc.advance(&mut on_scan);
                         if dev.set_center_freq(hop).is_ok() {
                             center = dev.center_freq();

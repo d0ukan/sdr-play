@@ -20,6 +20,8 @@ export interface FoundEntry {
   lastSeen: number;
   /** Set when a digital call was decoded there. */
   protocol?: string;
+  /** The scanner held it in digital mode but nothing decoded. */
+  undecoded?: boolean;
 }
 
 function ago(ms: number): string {
@@ -170,9 +172,10 @@ export function SidePanel({
             <div key={f.freqHz} className={f.freqHz === vfoHz ? "found-row current" : "found-row"}>
               <button className="found-main" onClick={() => onTune(f.freqHz)} title="Bu frekansa git (taramayı durdurur)">
                 <span className="mono">{formatMHz(f.freqHz, 4)}</span>
-                <span className="proto">{f.protocol ? protoName(f.protocol) : ""}</span>
-                <span className="muted">+{f.maxDb.toFixed(0)} dB · {f.count}×</span>
-                <span className="muted">{ago(f.lastSeen)}</span>
+                <span className={f.protocol ? "proto" : "muted"}>
+                  {f.protocol ? protoName(f.protocol) : f.undecoded ? "çözülemedi" : ""}
+                </span>
+                <span className="muted found-meta">+{f.maxDb.toFixed(0)} dB · {f.count}× · {ago(f.lastSeen)}</span>
               </button>
               <button className="icon lock" onClick={() => onLockout(f.freqHz)} title="Kilitle: tarama bu frekansta durmasın">
                 ⊘
