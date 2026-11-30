@@ -87,6 +87,7 @@ export default function App() {
   const [fftSize, setFftSizeState] = usePersistent("fftSize", 2048);
   const [dbMin, setDbMin] = usePersistent("dbMin", -60);
   const [dbMax, setDbMax] = usePersistent("dbMax", -10);
+  const [autoLevelOn, setAutoLevelOn] = usePersistent("autoLevel", true);
   const [bandId, setBandId] = usePersistent("scanBand", "uhf");
   const [customRange, setCustomRange] = usePersistent("scanCustomRange", { start: 433, end: 434 });
   const [lockouts, setLockoutsState] = usePersistent<number[]>("lockouts", []);
@@ -253,6 +254,32 @@ export default function App() {
     setStep(modeInfo(m).step);
     whenRunning(() => ipc.setMode(m));
   };
+
+  // Automatic colour range: follow the noise floor and the strongest signal, in
+  // 5 dB steps so the display does not flicker.
+  const levelRef = useRef({ dbMin, dbMax });
+  levelRef.current = { dbMin, dbMax };
+  useEffect(() => {
+    if (!autoLevelOn || !running) return;
+    let floorAvg: number | null = null;
+    let peakAvg: number | null = null;
+    const t = setInterval(() => {
+      const f = frameBus.latest;
+      if (!f) return;
+      const sorted = Array.from(f.bins).sort((a, b) => a - b);
+      const floor = sorted[Math.floor(sorted.length * 0.2)];
+      const peak = sorted[sorted.length - 1];
+      floorAvg = floorAvg === null ? floor : 0.7 * floorAvg + 0.3 * floor;
+      peakAvg = peakAvg === null ? peak : Math.max(peak, 0.9 * peakAvg + 0.1 * peak);
+      const min = Math.floor((floorAvg - 5) / 5) * 5;
+      const max = Math.min(min + 70, Math.max(min + 35, Math.ceil((peakAvg + 3) / 5) * 5));
+      const cur = levelRef.current;
+      if (Math.abs(min - cur.dbMin) >= 5) setDbMin(min);
+      if (Math.abs(max - cur.dbMax) >= 5) setDbMax(max);
+    }, 700);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoLevelOn, running]);
 
   const autoLevel = () => {
     const f = frameBus.latest;
@@ -484,6 +511,8 @@ export default function App() {
               }
             }}
             onAutoLevel={autoLevel}
+            autoLevel={autoLevelOn}
+            onAutoLevelMode={setAutoLevelOn}
           />
         )}
         {logOpen && (

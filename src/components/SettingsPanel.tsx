@@ -50,6 +50,8 @@ interface Props {
   dbMax: number;
   onDbRange: (min: number, max: number) => void;
   onAutoLevel: () => void;
+  autoLevel: boolean;
+  onAutoLevelMode: (on: boolean) => void;
   protocols: Protocol[];
   onProtocols: (p: Protocol[]) => void;
   scanThreshold: number;
@@ -203,10 +205,15 @@ function DisplaySection(p: Props) {
         <small>yakınlaştırınca yüksek değer daha net</small>
       </Row>
       <Row label="Renk aralığı">
-        <input type="number" step={5} value={p.dbMin} onChange={(e) => p.onDbRange(Number(e.target.value), p.dbMax)} />
+        <label className="inline-check">
+          <input type="checkbox" checked={p.autoLevel} onChange={(e) => p.onAutoLevelMode(e.target.checked)} />
+          Otomatik
+        </label>
+        <input type="number" step={5} value={p.dbMin} disabled={p.autoLevel} onChange={(e) => p.onDbRange(Number(e.target.value), p.dbMax)} />
         <span>…</span>
-        <input type="number" step={5} value={p.dbMax} onChange={(e) => p.onDbRange(p.dbMin, Number(e.target.value))} />
-        <button className="btn" onClick={p.onAutoLevel}>Otomatik</button>
+        <input type="number" step={5} value={p.dbMax} disabled={p.autoLevel} onChange={(e) => p.onDbRange(p.dbMin, Number(e.target.value))} />
+        {!p.autoLevel && <button className="btn" onClick={p.onAutoLevel}>Bir kez ayarla</button>}
+        <small>{p.autoLevel ? "gürültü ve kazanç değiştikçe kendiliğinden" : "elle"}</small>
       </Row>
     </Section>
   );

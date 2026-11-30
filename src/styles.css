@@ -87,6 +87,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .settings-section input[type="range"] { width: 160px; padding: 0; accent-color: var(--accent); }
 .settings-section small { color: var(--faint); }
 .settings-section .protocols { margin-top: 0; }
+.inline-check { display: flex; align-items: center; gap: 4px; }
 .shortcuts { border-collapse: collapse; font-size: 13px; }
 .shortcuts td { padding: 6px 18px 6px 0; border-bottom: 1px solid var(--border); }
 .shortcuts td:first-child { color: var(--accent); white-space: nowrap; }
