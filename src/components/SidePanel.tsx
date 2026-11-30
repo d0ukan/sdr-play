@@ -22,6 +22,8 @@ export interface FoundEntry {
   protocol?: string;
   /** The scanner held it in digital mode but nothing decoded. */
   undecoded?: boolean;
+  /** An encrypted call was seen there. */
+  encrypted?: boolean;
 }
 
 function ago(ms: number): string {
@@ -150,7 +152,7 @@ export function SidePanel({
                 <span className="mono">{h.time}</span>
                 <span>{protoName(h.protocol)}</span>
                 <span>TG {h.talkgroup || "?"}</span>
-                <span className="muted">{h.source}</span>
+                <span className="muted">{h.encrypted ? "🔒" : h.source}</span>
               </button>
             ))}
           </div>
@@ -174,6 +176,7 @@ export function SidePanel({
                 <span className="mono">{formatMHz(f.freqHz, 4)}</span>
                 <span className={f.protocol ? "proto" : "muted"}>
                   {f.protocol ? protoName(f.protocol) : f.undecoded ? "çözülemedi" : ""}
+                  {f.encrypted && <span className="enc" title="Şifreli yayın: ses çözülemez"> 🔒 şifreli</span>}
                 </span>
                 <span className="muted found-meta">+{f.maxDb.toFixed(0)} dB · {f.count}× · {ago(f.lastSeen)}</span>
               </button>

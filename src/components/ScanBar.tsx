@@ -1,4 +1,4 @@
-import { BANDS } from "../lib/bands";
+import { BANDS, CUSTOM_BAND, MAX_MHZ, MIN_MHZ } from "../lib/bands";
 import { formatMHz } from "../lib/format";
 
 export type ScanState = "off" | "sweeping" | "holding";
@@ -7,6 +7,9 @@ interface Props {
   running: boolean;
   bandId: string;
   onBand: (id: string) => void;
+  customStart: number;
+  customEnd: number;
+  onCustom: (startMHz: number, endMHz: number) => void;
   state: ScanState;
   freqHz: number;
   sweepMs: number | null;
@@ -25,7 +28,34 @@ export function ScanBar(p: Props) {
         {BANDS.map((b) => (
           <option key={b.id} value={b.id}>{b.label}</option>
         ))}
+        <option value={CUSTOM_BAND}>Özel aralık…</option>
       </select>
+      {p.bandId === CUSTOM_BAND && (
+        <span className="range">
+          <input
+            type="number"
+            step={0.0125}
+            min={MIN_MHZ}
+            max={MAX_MHZ}
+            value={p.customStart}
+            disabled={active}
+            onChange={(e) => p.onCustom(Number(e.target.value), p.customEnd)}
+            title="Başlangıç (MHz)"
+          />
+          –
+          <input
+            type="number"
+            step={0.0125}
+            min={MIN_MHZ}
+            max={MAX_MHZ}
+            value={p.customEnd}
+            disabled={active}
+            onChange={(e) => p.onCustom(p.customStart, Number(e.target.value))}
+            title="Bitiş (MHz)"
+          />
+          <span className="muted">MHz</span>
+        </span>
+      )}
       {active ? (
         <button className="btn stop" onClick={p.onStop}>■ Taramayı durdur</button>
       ) : (

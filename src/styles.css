@@ -176,6 +176,9 @@ button:disabled { opacity: 0.5; cursor: default; }
 }
 .found-main:hover { background: var(--panel-2); }
 .found-main .proto { color: var(--accent); }
+.enc { color: var(--warn); }
+.range { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.range input { width: 100px; font-family: ui-monospace, Consolas, monospace; }
 .found-main .found-meta { grid-column: 1 / -1; white-space: nowrap; font-size: 11px; }
 .settings-head { margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border); color: var(--text); font-weight: 500; }
 .settings-head small { color: var(--faint); font-weight: 400; }

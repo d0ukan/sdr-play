@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { ScanBar, type ScanState } from "./components/ScanBar";
 import { SidePanel, type FoundEntry, type HistoryEntry } from "./components/SidePanel";
-import { bandById } from "./lib/bands";
+import { bandById, customBand, CUSTOM_BAND } from "./lib/bands";
 import { Spectrum } from "./components/Spectrum";
 import { TopBar } from "./components/TopBar";
 import { Waterfall } from "./components/Waterfall";
@@ -83,6 +83,7 @@ export default function App() {
   const [dbMin, setDbMin] = usePersistent("dbMin", -60);
   const [dbMax, setDbMax] = usePersistent("dbMax", -10);
   const [bandId, setBandId] = usePersistent("scanBand", "uhf");
+  const [customRange, setCustomRange] = usePersistent("scanCustomRange", { start: 433, end: 434 });
   const [lockouts, setLockoutsState] = usePersistent<number[]>("lockouts", []);
   const [scanThreshold, setScanThreshold] = usePersistent("scanThresholdDb", 10);
   const [undecoded, setUndecoded] = usePersistent<ipc.Undecoded>("scanUndecoded", "skip");
@@ -135,8 +136,11 @@ export default function App() {
         setHistory((h) => [...fresh, ...h].slice(0, 30));
         // Tag the found-list entry with the protocol decoded there.
         const proto = fresh[0].protocol;
+        const enc = fresh.some((c) => c.encrypted);
         const hz = vfoRef.current;
-        setFound((list) => list.map((f) => (f.freqHz === hz ? { ...f, protocol: proto } : f)));
+        setFound((list) =>
+          list.map((f) => (f.freqHz === hz ? { ...f, protocol: proto, encrypted: f.encrypted || enc } : f)),
+        );
       }
     });
     const unlistenQuality = ipc.onDecoderQuality(setQuality);
@@ -272,7 +276,11 @@ export default function App() {
   };
 
   const startScan = async () => {
-    const band = bandById(bandId);
+    const band = bandId === CUSTOM_BAND ? customBand(customRange.start, customRange.end) : bandById(bandId);
+    if (typeof band === "string") {
+      report(band);
+      return;
+    }
     setSweepMs(null);
     try {
       await ipc.setLockouts(lockouts);
@@ -410,6 +418,9 @@ export default function App() {
         running={running}
         bandId={bandId}
         onBand={setBandId}
+        customStart={customRange.start}
+        customEnd={customRange.end}
+        onCustom={(start, end) => setCustomRange({ start, end })}
         state={scanState}
         freqHz={scanFreq}
         sweepMs={sweepMs}

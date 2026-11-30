@@ -16,3 +16,22 @@ export const BANDS: Band[] = [
 ];
 
 export const bandById = (id: string) => BANDS.find((b) => b.id === id) ?? BANDS[0];
+
+/** Id of the user-defined range in the band picker. */
+export const CUSTOM_BAND = "custom";
+/** RTL-SDR V4 tuning range. */
+export const MIN_MHZ = 24;
+export const MAX_MHZ = 1766;
+
+/** A scan band from a user range in MHz, or an error message. */
+export function customBand(startMHz: number, endMHz: number): Band | string {
+  if (!(startMHz >= MIN_MHZ && endMHz <= MAX_MHZ)) return `Aralık ${MIN_MHZ}–${MAX_MHZ} MHz içinde olmalı`;
+  if (!(endMHz > startMHz)) return "Bitiş frekansı başlangıçtan büyük olmalı";
+  return {
+    id: CUSTOM_BAND,
+    label: "Özel",
+    startHz: Math.round(startMHz * 1e6),
+    endHz: Math.round(endMHz * 1e6),
+    rasterHz: 12_500,
+  };
+}
