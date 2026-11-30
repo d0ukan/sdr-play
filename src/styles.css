@@ -115,6 +115,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .pane canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
 .pane.spectrum { flex: 0 0 38%; border-bottom: 1px solid var(--border); }
 .pane.waterfall { flex: 1; }
+/* Log, APRS and settings open in the waterfall's place; the spectrum stays visible. */
+.pane.screen { flex: 1; }
 
 /* Side panel */
 .side {

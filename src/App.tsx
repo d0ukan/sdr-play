@@ -510,78 +510,6 @@ export default function App() {
         onToggleSettings={() => toggleSettings()}
       />
       <div className="main">
-        {settingsOpen && (
-          <SettingsPanel
-            section={settingsSection}
-            onSection={setSettingsSection}
-            onClose={() => setSettingsOpen(false)}
-            protocols={protocols}
-            onProtocols={changeProtocols}
-            scanThreshold={scanThreshold}
-            onScanThreshold={changeThreshold}
-            onOpenLogDir={() => ipc.openLogDir().catch(report)}
-          aprsOn={aprsOn}
-          onAprsOn={changeAprsOn}
-          aprsFreqHz={aprsFreq}
-          onAprsFreq={setAprsFreq}
-          onTuneAprs={tuneAprs}
-            onOpenRecDir={() => ipc.openRecordingsDir().catch(report)}
-            devices={devices}
-            deviceIndex={deviceIndex}
-            onDeviceIndex={setDeviceIndex}
-            running={running}
-            step={step}
-            onStep={setStep}
-            gains={info?.gains ?? []}
-            gain={gain}
-            onGain={(g) => {
-              setGainState(g);
-              whenRunning(() => ipc.setGain(g));
-            }}
-            ppm={ppm}
-            onPpm={(p) => {
-              setPpmState(p);
-              whenRunning(() => ipc.setPpm(p));
-            }}
-            fftSize={fftSize}
-            onFftSize={(n) => {
-              setFftSizeState(n);
-              whenRunning(() => ipc.setFftSize(n));
-            }}
-            undecoded={undecoded}
-            onUndecoded={setUndecoded}
-            skipCarriers={skipCarriers}
-            onSkipCarriers={setSkipCarriers}
-            dbMin={dbMin}
-            dbMax={dbMax}
-            onDbRange={(min, max) => {
-              if (max > min) {
-                setDbMin(min);
-                setDbMax(max);
-              }
-            }}
-            onAutoLevel={autoLevel}
-            autoLevel={autoLevelOn}
-            onAutoLevelMode={setAutoLevelOn}
-          />
-        )}
-        {aprsOpen && (
-          <AprsView
-            onClose={() => setAprsOpen(false)}
-            onTuneAprs={tuneAprs}
-            aprsFreqHz={aprsFreq}
-            listening={running && mode === "nfm" && aprsOn}
-          />
-        )}
-        {logOpen && (
-          <LogView
-            onClose={() => setLogOpen(false)}
-            onTune={(hz) => {
-              setLogOpen(false);
-              tune(hz);
-            }}
-          />
-        )}
         <div className="display">
           {!running && (
             <div className="overlay">
@@ -596,7 +524,84 @@ export default function App() {
             onStepTune={(d) => tune(vfoHz + d * step)}
             hideVfo={scanState === "sweeping"}
           />
-          <Waterfall dbMin={dbMin} dbMax={dbMax} onTune={(hz) => tune(hz, true)} />
+          {settingsOpen || logOpen || aprsOpen ? (
+            <div className="pane screen">
+            {settingsOpen && (
+              <SettingsPanel
+                section={settingsSection}
+                onSection={setSettingsSection}
+                onClose={() => setSettingsOpen(false)}
+                protocols={protocols}
+                onProtocols={changeProtocols}
+                scanThreshold={scanThreshold}
+                onScanThreshold={changeThreshold}
+                onOpenLogDir={() => ipc.openLogDir().catch(report)}
+                aprsOn={aprsOn}
+                onAprsOn={changeAprsOn}
+                aprsFreqHz={aprsFreq}
+                onAprsFreq={setAprsFreq}
+                onTuneAprs={tuneAprs}
+                onOpenRecDir={() => ipc.openRecordingsDir().catch(report)}
+                devices={devices}
+                deviceIndex={deviceIndex}
+                onDeviceIndex={setDeviceIndex}
+                running={running}
+                step={step}
+                onStep={setStep}
+                gains={info?.gains ?? []}
+                gain={gain}
+                onGain={(g) => {
+                  setGainState(g);
+                  whenRunning(() => ipc.setGain(g));
+                }}
+                ppm={ppm}
+                onPpm={(p) => {
+                  setPpmState(p);
+                  whenRunning(() => ipc.setPpm(p));
+                }}
+                fftSize={fftSize}
+                onFftSize={(n) => {
+                  setFftSizeState(n);
+                  whenRunning(() => ipc.setFftSize(n));
+                }}
+                undecoded={undecoded}
+                onUndecoded={setUndecoded}
+                skipCarriers={skipCarriers}
+                onSkipCarriers={setSkipCarriers}
+                dbMin={dbMin}
+                dbMax={dbMax}
+                onDbRange={(min, max) => {
+                  if (max > min) {
+                    setDbMin(min);
+                    setDbMax(max);
+                  }
+                }}
+                onAutoLevel={autoLevel}
+                autoLevel={autoLevelOn}
+                onAutoLevelMode={setAutoLevelOn}
+              />
+            )}
+            {aprsOpen && (
+              <AprsView
+                onClose={() => setAprsOpen(false)}
+                onTuneAprs={tuneAprs}
+                aprsFreqHz={aprsFreq}
+                listening={running && mode === "nfm" && aprsOn}
+              />
+            )}
+            {logOpen && (
+              <LogView
+                onClose={() => setLogOpen(false)}
+                onTune={(hz) => {
+                  setLogOpen(false);
+                  tune(hz);
+                }}
+              />
+            )}
+            </div>
+          ) : (
+            <Waterfall dbMin={dbMin} dbMax={dbMax} onTune={(hz) => tune(hz, true)} />
+          )}
         </div>
         <SidePanel
           running={running}
