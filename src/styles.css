@@ -222,3 +222,18 @@ button:disabled { opacity: 0.5; cursor: default; }
 .rec.on { color: #fff; background: #9f1239; border-color: #e11d48; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #475569; }
 .dot.on { background: var(--ok); }
+
+/* Spectrum zoom controls */
+.zoom-ctl {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: flex;
+  gap: 2px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.zoom-ctl .icon { padding: 2px 8px; font-size: 14px; }
+.zoom-ctl .zoom-level { font-family: ui-monospace, Consolas, monospace; font-size: 12px; min-width: 44px; }
+.pane canvas.dragging { cursor: grabbing; }

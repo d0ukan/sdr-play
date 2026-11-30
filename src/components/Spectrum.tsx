@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { frameBus } from "../lib/frameBus";
 import { formatMHz, freqAt } from "../lib/format";
+import { panBy, resetView, subscribeView, toScreen, toSpan, view, zoomAt } from "../lib/view";
 
 interface Props {
   dbMin: number;
@@ -15,12 +16,20 @@ interface Props {
 }
 
 const NICE_STEPS = [1e3, 2e3, 5e3, 10e3, 12.5e3, 25e3, 50e3, 100e3, 200e3, 250e3, 500e3, 1e6, 2e6, 5e6];
+/** Mouse movement (px) that turns a click into a drag. */
+const DRAG_PX = 4;
 
 export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune, hideVfo = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hoverX = useRef<number | null>(null);
   const range = useRef({ dbMin, dbMax, channelBw, hideVfo });
   range.current = { dbMin, dbMax, channelBw, hideVfo };
+  const stepRef = useRef(onStepTune);
+  stepRef.current = onStepTune;
+  const drag = useRef<{ x: number; moved: boolean } | null>(null);
+  const [zoom, setZoom] = useState(view.zoom);
+
+  useEffect(() => subscribeView(() => setZoom(view.zoom)), []);
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -39,6 +48,16 @@ export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune, hideVfo 
     resize();
 
     const unsub = frameBus.subscribe(() => (dirty = true));
+    const unsubView = subscribeView(() => (dirty = true));
+
+    // Native listener: Ctrl+wheel must not zoom the whole page, which needs a non-passive handler.
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = canvas.getBoundingClientRect();
+      if (e.ctrlKey) zoomAt((e.clientX - r.left) / r.width, e.deltaY < 0 ? 1.5 : 1 / 1.5);
+      else stepRef.current(e.deltaY < 0 ? 1 : -1);
+    };
+    canvas.addEventListener("wheel", onWheel, { passive: false });
 
     const draw = () => {
       raf = requestAnimationFrame(draw);
@@ -70,12 +89,13 @@ export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune, hideVfo 
       const f = frameBus.latest;
       if (!f) return;
       const { centerHz, sampleRate, bins } = f;
+      const span = sampleRate / view.zoom;
+      const lo = freqAt(toSpan(0), centerHz, sampleRate);
 
-      // Frequency grid
-      const step = NICE_STEPS.find((s) => (sampleRate / s) * (90 * dpr) <= W) ?? 10e6;
-      const lo = centerHz - sampleRate / 2;
-      for (let hz = Math.ceil(lo / step) * step; hz <= lo + sampleRate; hz += step) {
-        const x = Math.round(((hz - lo) / sampleRate) * W) + 0.5;
+      // Frequency grid over the visible window
+      const step = NICE_STEPS.find((s) => (span / s) * (90 * dpr) <= W) ?? 10e6;
+      for (let hz = Math.ceil(lo / step) * step; hz <= lo + span; hz += step) {
+        const x = Math.round(((hz - lo) / span) * W) + 0.5;
         ctx.strokeStyle = "#1e293b";
         ctx.beginPath();
         ctx.moveTo(x, 0);
@@ -89,8 +109,8 @@ export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune, hideVfo 
       const n = bins.length;
       ctx.beginPath();
       for (let x = 0; x < W; x++) {
-        const a = Math.floor((x / W) * n);
-        const b = Math.max(a + 1, Math.floor(((x + 1) / W) * n));
+        const a = Math.min(n - 1, Math.max(0, Math.floor(toSpan(x / W) * n)));
+        const b = Math.max(a + 1, Math.floor(toSpan((x + 1) / W) * n));
         let m = -Infinity;
         for (let i = a; i < b && i < n; i++) if (bins[i] > m) m = bins[i];
         const y = yOf(m);
@@ -108,8 +128,8 @@ export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune, hideVfo 
 
       // VFO: shaded channel band + line at the listening frequency.
       if (!range.current.hideVfo) {
-        const vx = (0.5 + f.vfoOffsetHz / sampleRate) * W;
-        const bw = Math.max(2 * dpr, (range.current.channelBw / sampleRate) * W);
+        const vx = toScreen(0.5 + f.vfoOffsetHz / sampleRate) * W;
+        const bw = Math.max(2 * dpr, (range.current.channelBw / span) * W);
         ctx.fillStyle = "rgba(244, 63, 94, 0.15)";
         ctx.fillRect(vx - bw / 2, 0, bw, H);
         ctx.strokeStyle = "#f43f5e";
@@ -130,7 +150,7 @@ export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune, hideVfo 
         ctx.lineTo(x, H);
         ctx.stroke();
         ctx.setLineDash([]);
-        const label = `${formatMHz(freqAt(hoverX.current, centerHz, sampleRate))} MHz`;
+        const label = `${formatMHz(freqAt(toSpan(hoverX.current), centerHz, sampleRate))} MHz`;
         const tw = ctx.measureText(label).width;
         const lx = Math.min(x + 6 * dpr, W - tw - 6 * dpr);
         ctx.fillStyle = "#e2e8f0";
@@ -143,6 +163,8 @@ export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune, hideVfo 
       cancelAnimationFrame(raf);
       ro.disconnect();
       unsub();
+      unsubView();
+      canvas.removeEventListener("wheel", onWheel);
     };
   }, []);
 
@@ -153,16 +175,44 @@ export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune, hideVfo 
 
   return (
     <div className="pane spectrum">
-    <canvas
-      ref={canvasRef}
-      onMouseMove={(e) => (hoverX.current = relX(e))}
-      onMouseLeave={() => (hoverX.current = null)}
-      onWheel={(e) => onStepTune(e.deltaY < 0 ? 1 : -1)}
-      onClick={(e) => {
-        const f = frameBus.latest;
-        if (f) onTune(freqAt(relX(e), f.centerHz, f.sampleRate));
-      }}
-    />
+      <canvas
+        ref={canvasRef}
+        className={drag.current?.moved ? "dragging" : undefined}
+        onMouseDown={(e) => {
+          if (e.button === 0) drag.current = { x: e.clientX, moved: false };
+        }}
+        onMouseMove={(e) => {
+          hoverX.current = relX(e);
+          const d = drag.current;
+          if (!d) return;
+          const dx = e.clientX - d.x;
+          if (!d.moved && Math.abs(dx) < DRAG_PX) return;
+          d.moved = true;
+          d.x = e.clientX;
+          panBy(dx / e.currentTarget.getBoundingClientRect().width);
+        }}
+        onMouseUp={() => {
+          // Let the click handler see whether this was a drag, then forget it.
+          setTimeout(() => (drag.current = null), 0);
+        }}
+        onMouseLeave={() => {
+          hoverX.current = null;
+          drag.current = null;
+        }}
+        onClick={(e) => {
+          if (drag.current?.moved) return;
+          const f = frameBus.latest;
+          if (f) onTune(freqAt(toSpan(relX(e)), f.centerHz, f.sampleRate));
+        }}
+        onDoubleClick={resetView}
+      />
+      <div className="zoom-ctl" title="Ctrl + tekerlek: yakınlaştır · sürükle: kaydır · çift tık: sıfırla">
+        <button className="icon" onClick={() => zoomAt(0.5, 1 / 2)} disabled={zoom <= 1}>−</button>
+        <button className="icon zoom-level" onClick={resetView} disabled={zoom <= 1}>
+          {zoom < 10 ? zoom.toFixed(1) : zoom.toFixed(0)}×
+        </button>
+        <button className="icon" onClick={() => zoomAt(0.5, 2)} disabled={zoom >= 64}>+</button>
+      </div>
     </div>
   );
 }
