@@ -93,7 +93,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 .settings small { color: var(--faint); }
 
 /* Main area */
-.main { flex: 1; display: flex; min-height: 0; }
+.main { flex: 1; display: flex; min-height: 0; position: relative; }
+.log-btn { margin-left: auto; }
+.log-btn.active { border-color: var(--accent); color: var(--accent); }
+.log-btn + .gear { margin-left: 0; }
 .display { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
 .overlay {
   position: absolute;
@@ -244,3 +247,27 @@ button:disabled { opacity: 0.5; cursor: default; }
 .pchip { padding: 2px 8px; font-size: 11px; color: var(--muted); border-radius: 5px; }
 .pchip.on { background: #083344; border-color: var(--accent); color: var(--accent); }
 .proto-note { color: var(--warn); font-size: 11px; margin-top: 4px; }
+
+/* Call log overlay */
+.logview {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+.log-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.log-title { font-size: 15px; font-weight: 500; }
+.log-search { width: 240px; }
+.log-close { font-size: 16px; }
+.log-note { padding: 6px 14px; color: var(--warn); font-size: 12px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.log-table-wrap { flex: 1; overflow: auto; }
+.log-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.log-table th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 500; text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.log-table td { padding: 5px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.log-table tbody tr { cursor: pointer; }
+.log-table tbody tr:hover { background: var(--panel-2); }
+.log-table tr.live td { color: var(--ok); }
+.log-table td.proto { color: var(--accent); }
+.log-empty { padding: 0 14px; }

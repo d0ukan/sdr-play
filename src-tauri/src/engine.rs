@@ -43,6 +43,9 @@ pub struct EngineConfig {
     pub audio: bool,
     /// Digital mode: protocols to decode (plus optional analog FM).
     pub protocols: Protocols,
+    /// Updated with the listening frequency (Hz) while listening, for the call log.
+    #[serde(skip)]
+    pub listen_hz: Option<Arc<AtomicU32>>,
 }
 
 impl Default for EngineConfig {
@@ -60,6 +63,7 @@ impl Default for EngineConfig {
             volume: 0.5,
             audio: true,
             protocols: Protocols::default(),
+            listen_hz: None,
         }
     }
 }
@@ -668,6 +672,9 @@ fn run(
             continue;
         }
 
+        if let Some(l) = &cfg.listen_hz {
+            l.store((center as i64 + vfo_offset as i64) as u32, Ordering::Relaxed);
+        }
         let (p, open) = demod.process(&iq, &mut audio_buf);
         // Smooth the meter a little so it is readable.
         channel_db = 0.7 * channel_db + 0.3 * p;

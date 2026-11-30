@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod calllog;
 pub mod decoder;
 pub mod device;
 pub mod dsp;
@@ -26,6 +27,9 @@ pub fn run() {
             commands::scan_skip,
             commands::set_scan_threshold,
             commands::set_protocols,
+            commands::log_query,
+            commands::log_export,
+            commands::open_log_dir,
             commands::set_lockouts,
             commands::start_recording,
             commands::stop_recording,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { LogView } from "./components/LogView";
 import { ScanBar, type ScanState } from "./components/ScanBar";
 import { SidePanel, type FoundEntry, type HistoryEntry } from "./components/SidePanel";
 import { bandById, customBand, CUSTOM_BAND } from "./lib/bands";
@@ -53,6 +54,7 @@ export default function App() {
   const [devices, setDevices] = useState<ipc.DeviceInfo[]>([]);
   const [deviceIndex, setDeviceIndex] = useState(0);
   const [running, setRunning] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   const [info, setInfo] = useState<ipc.StartInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -94,6 +96,14 @@ export default function App() {
   vfoRef.current = vfoHz;
 
   // Close the settings popover on a click outside it (or Escape).
+  // Escape closes the log screen.
+  useEffect(() => {
+    if (!logOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setLogOpen(false);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [logOpen]);
+
   useEffect(() => {
     if (!settingsOpen) return;
     const onDown = (e: MouseEvent) => {
@@ -341,6 +351,8 @@ export default function App() {
           whenRunning(() => ipc.setSquelch(s));
         }}
         settingsOpen={settingsOpen}
+        logOpen={logOpen}
+        onToggleLog={() => setLogOpen(!logOpen)}
         onToggleSettings={() => {
           if (!settingsOpen) refreshDevices();
           setSettingsOpen(!settingsOpen);
@@ -386,6 +398,15 @@ export default function App() {
         />
       )}
       <div className="main">
+        {logOpen && (
+          <LogView
+            onClose={() => setLogOpen(false)}
+            onTune={(hz) => {
+              setLogOpen(false);
+              tune(hz);
+            }}
+          />
+        )}
         <div className="display">
           {!running && (
             <div className="overlay">

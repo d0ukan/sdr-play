@@ -5,7 +5,9 @@ use crate::dsp::demod::Mode;
 use crate::engine::{Command, Engine, EngineConfig, ScanEvent};
 use crate::scanner::ScanConfig;
 use serde::{Deserialize, Serialize};
+use crate::calllog::{self, CallLog, CallRow, Filter};
 use crate::decoder::ApiEvent;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, State};
@@ -13,9 +15,26 @@ use tauri::{AppHandle, Emitter, State};
 #[derive(Default)]
 pub struct AppState {
     engine: Mutex<Option<Engine>>,
+    log: Mutex<Option<Arc<CallLog>>>,
 }
 
 impl AppState {
+    /// The call log, opened on first use.
+    fn log(&self) -> Result<Arc<CallLog>, String> {
+        let mut g = self.log.lock().unwrap();
+        if g.is_none() {
+            *g = Some(Arc::new(CallLog::open(&calllog::log_dir().join("calls.db"))?));
+        }
+        Ok(g.as_ref().unwrap().clone())
+    }
+
+    fn stop_engine(&self) {
+        *self.engine.lock().unwrap() = None;
+        if let Some(l) = self.log.lock().unwrap().as_ref() {
+            l.close_all();
+        }
+    }
+
     fn send(&self, cmd: Command) -> Result<(), String> {
         let guard = self.engine.lock().unwrap();
         match guard.as_ref() {
@@ -61,20 +80,24 @@ pub fn start(
     args: StartArgs,
     on_frame: Channel,
 ) -> Result<StartInfo, String> {
-    let mut guard = state.engine.lock().unwrap();
     // Close any previous session first so the device is free.
-    *guard = None;
+    state.stop_engine();
+    let mut guard = state.engine.lock().unwrap();
+    let log = state.log()?;
+    let listen = Arc::new(AtomicU32::new(0));
+    let mut config = args.config;
+    config.listen_hz = Some(listen.clone());
 
     let dev = RtlSdr::open(args.device_index)?;
     let tuner = dev.tuner_name().to_string();
     let gains = dev.tuner_gains();
-    let sample_rate = args.config.sample_rate;
+    let sample_rate = config.sample_rate;
 
     let calls_app = app.clone();
     let scan_app = app.clone();
     let engine = Engine::start(
         dev,
-        args.config,
+        config,
         Box::new(move |frame| {
             let _ = on_frame.send(InvokeResponseBody::Raw(frame.to_bytes()));
         }),
@@ -83,8 +106,14 @@ pub fn start(
         }),
         Arc::new(move |ev: ApiEvent| {
             let _ = match ev {
-                ApiEvent::Calls(calls) => calls_app.emit("decoder-calls", calls),
-                ApiEvent::Quality(q) => calls_app.emit("decoder-quality", q),
+                ApiEvent::Calls(calls) => {
+                    log.on_calls(&calls, listen.load(Ordering::Relaxed));
+                    calls_app.emit("decoder-calls", calls)
+                }
+                ApiEvent::Quality(q) => {
+                    log.on_quality(&q);
+                    calls_app.emit("decoder-quality", q)
+                }
             };
         }),
         Box::new(move |ev: ScanEvent| {
@@ -97,7 +126,42 @@ pub fn start(
 
 #[tauri::command]
 pub fn stop(state: State<'_, AppState>) {
-    *state.engine.lock().unwrap() = None;
+    state.stop_engine();
+}
+
+#[tauri::command]
+pub fn log_query(state: State<'_, AppState>, filter: Filter) -> Result<Vec<CallRow>, String> {
+    state.log()?.query(&filter)
+}
+
+/// Exports the filtered log to `logs/cagrilar-<unix>.csv`; returns the file path.
+#[tauri::command]
+pub fn log_export(state: State<'_, AppState>, filter: Filter) -> Result<String, String> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let dir = calllog::log_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = std::fs::canonicalize(&dir).unwrap_or(dir).join(format!("cagrilar-{ts}.csv"));
+    state.log()?.export_csv(&filter, &path)?;
+    Ok(path.display().to_string().trim_start_matches(r"\\?\").to_string())
+}
+
+/// Opens the log folder in the file manager.
+#[tauri::command]
+pub fn open_log_dir() -> Result<(), String> {
+    let dir = calllog::log_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let shown = dir.display().to_string().trim_start_matches(r"\\?\").to_string();
+    #[cfg(windows)]
+    let opener = "explorer";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let opener = "xdg-open";
+    std::process::Command::new(opener).arg(shown).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

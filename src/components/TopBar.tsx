@@ -23,6 +23,8 @@ interface Props {
   onSquelch: (s: number | null) => void;
   settingsOpen: boolean;
   onToggleSettings: () => void;
+  logOpen: boolean;
+  onToggleLog: () => void;
 }
 
 export function TopBar(p: Props) {
@@ -118,6 +120,13 @@ export function TopBar(p: Props) {
         )}
       </div>
 
+      <button
+        className={p.logOpen ? "btn log-btn active" : "btn log-btn"}
+        onClick={p.onToggleLog}
+        title="Kaydedilen çağrılar: ara, filtrele, CSV'ye aktar"
+      >
+        Log
+      </button>
       <button
         className={p.settingsOpen ? "icon gear active" : "icon gear"}
         onClick={p.onToggleSettings}

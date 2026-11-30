@@ -155,3 +155,32 @@ export const onDecoderCalls =(cb: (calls: CallInfo[]) => void): Promise<Unlisten
 
 export const onEngineMessage =(cb: (m: EngineMessage) => void): Promise<UnlistenFn> =>
   listen<EngineMessage>("engine-message", (e) => cb(e.payload));
+
+/** One row of the persistent call log. */
+export interface CallRow {
+  id: number;
+  startMs: number;
+  durationMs: number;
+  freqHz: number;
+  protocol: string;
+  talkgroup: string;
+  source: string;
+  access: string;
+  slot: number;
+  encrypted: boolean;
+  emergency: boolean;
+  berPct: number | null;
+  active: boolean;
+}
+
+export interface LogFilter {
+  fromMs?: number;
+  toMs?: number;
+  protocol?: string;
+  text?: string;
+  limit?: number;
+}
+
+export const logQuery = (filter: LogFilter) => invoke<CallRow[]>("log_query", { filter });
+export const logExport = (filter: LogFilter) => invoke<string>("log_export", { filter });
+export const openLogDir = () => invoke<void>("open_log_dir");
