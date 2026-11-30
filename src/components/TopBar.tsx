@@ -14,6 +14,8 @@ interface Props {
   step: number;
   onTune: (hz: number) => void;
   mode: Mode;
+  /** Digital mode with analog FM on also needs the squelch. */
+  showSquelch: boolean;
   onMode: (m: Mode) => void;
   volume: number;
   onVolume: (v: number) => void;
@@ -97,7 +99,7 @@ export function TopBar(p: Props) {
             onChange={(e) => p.onVolume(Number(e.target.value) / 100)}
           />
         </label>
-        {p.mode !== "digital" && (
+        {p.showSquelch && (
         <label title="Bu seviyenin altındaki sinyallerde ses kapanır (parazit kesici)">
           <span>Squelch</span>
           <input

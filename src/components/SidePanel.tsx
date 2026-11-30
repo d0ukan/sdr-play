@@ -3,6 +3,8 @@ import type { CallInfo, Mode, QualityInfo } from "../lib/ipc";
 import { frameBus } from "../lib/frameBus";
 import { formatMHz } from "../lib/format";
 import { modeInfo } from "../lib/modes";
+import type { Protocol } from "../lib/ipc";
+import { ProtocolChips } from "./ProtocolChips";
 
 const METER_MIN = -80;
 const METER_MAX = 0;
@@ -46,6 +48,8 @@ interface Props {
   onLockout: (hz: number) => void;
   onClearLockouts: () => void;
   onTune: (hz: number) => void;
+  protocols: Protocol[];
+  onProtocols: (p: Protocol[]) => void;
 }
 
 const pct = (db: number) => Math.min(100, Math.max(0, ((db - METER_MIN) / (METER_MAX - METER_MIN)) * 100));
@@ -86,6 +90,8 @@ export function SidePanel({
   onLockout,
   onClearLockouts,
   onTune,
+  protocols,
+  onProtocols,
 }: Props) {
   // Sample the frame bus at ~8 Hz; enough for a readable meter without re-rendering at 25 fps.
   const [level, setLevel] = useState<{ db: number; open: boolean } | null>(null);
@@ -108,10 +114,11 @@ export function SidePanel({
           <span>Şu an</span>
           <span className="badge">{badge}</span>
         </div>
+        {digital && <ProtocolChips value={protocols} onChange={onProtocols} />}
         <div className="now-freq">{formatMHz(vfoHz, 4)} <small>MHz</small></div>
         <div className="meter" title="Kanal sinyal seviyesi">
           <div className={level?.open ? "meter-fill open" : "meter-fill"} style={{ width: `${level ? pct(level.db) : 0}%` }} />
-          {squelch !== null && !digital && (
+          {squelch !== null && (!digital || protocols.includes("fm")) && (
             <div className="meter-mark" style={{ left: `${pct(squelch)}%` }} title="Squelch eşiği" />
           )}
         </div>

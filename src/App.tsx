@@ -3,6 +3,7 @@ import { SettingsPanel } from "./components/SettingsPanel";
 import { ScanBar, type ScanState } from "./components/ScanBar";
 import { SidePanel, type FoundEntry, type HistoryEntry } from "./components/SidePanel";
 import { bandById, customBand, CUSTOM_BAND } from "./lib/bands";
+import { DEFAULT_PROTOCOLS } from "./lib/protocols";
 import { Spectrum } from "./components/Spectrum";
 import { TopBar } from "./components/TopBar";
 import { Waterfall } from "./components/Waterfall";
@@ -88,6 +89,7 @@ export default function App() {
   const [scanThreshold, setScanThreshold] = usePersistent("scanThresholdDb", 10);
   const [undecoded, setUndecoded] = usePersistent<ipc.Undecoded>("scanUndecoded", "skip");
   const [skipCarriers, setSkipCarriers] = usePersistent("scanSkipCarriers", true);
+  const [protocols, setProtocolsState] = usePersistent<ipc.Protocol[]>("protocols", DEFAULT_PROTOCOLS);
 
   vfoRef.current = vfoHz;
 
@@ -214,6 +216,7 @@ export default function App() {
           squelchDb: squelch,
           volume,
           audio: true,
+          protocols,
         },
         (f) => frameBus.push(f),
       );
@@ -325,6 +328,7 @@ export default function App() {
         step={step}
         onTune={(hz) => tune(hz)}
         mode={mode}
+        showSquelch={mode !== "digital" || protocols.includes("fm")}
         onMode={changeMode}
         volume={volume}
         onVolume={(v) => {
@@ -411,6 +415,11 @@ export default function App() {
           onLockout={lockout}
           onClearLockouts={clearLockouts}
           onTune={(hz) => tune(hz)}
+          protocols={protocols}
+          onProtocols={(p) => {
+            setProtocolsState(p);
+            whenRunning(() => ipc.setProtocols(p));
+          }}
         />
       </div>
       <ScanBar

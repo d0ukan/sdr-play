@@ -3,7 +3,7 @@
 //! channel. Independent of Tauri so it can be driven from tests and examples.
 
 use crate::audio::AudioOut;
-use crate::decoder::{self, ApiEvent, Decoder, EventSink};
+use crate::decoder::{self, ApiEvent, Decoder, EventSink, Protocols};
 use crate::device::RtlSdr;
 use crate::dsp::agc::AutoGain;
 use crate::dsp::demod::{Demodulator, Mode};
@@ -12,7 +12,9 @@ use crate::scanner::{self, ScanConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -39,6 +41,8 @@ pub struct EngineConfig {
     pub volume: f32,
     /// Play audio on the default output device.
     pub audio: bool,
+    /// Digital mode: protocols to decode (plus optional analog FM).
+    pub protocols: Protocols,
 }
 
 impl Default for EngineConfig {
@@ -55,6 +59,7 @@ impl Default for EngineConfig {
             squelch_db: None,
             volume: 0.5,
             audio: true,
+            protocols: Protocols::default(),
         }
     }
 }
@@ -76,6 +81,8 @@ pub enum Command {
     StopScan,
     /// Leave the held channel now and ignore it for a while.
     ScanSkip,
+    /// Digital mode: which protocols to hear.
+    SetProtocols(Protocols),
     /// Live change of the scan threshold (dB above the noise floor).
     SetScanThreshold(f32),
     /// Channels the scanner never stops on.
@@ -149,6 +156,11 @@ const SCAN_UNDECODED_SKIP: Duration = Duration::from_secs(300);
 const SCAN_SESSION_SKIP: Duration = Duration::from_secs(24 * 3600);
 /// Digital mode: narrower than this is a plain carrier, not a digital signal.
 const SCAN_MIN_DIGITAL_WIDTH_HZ: f64 = 2_500.0;
+/// Digital + FM: analog audio starts only after the squelch has been open this
+/// long with no digital call, so a digital burst is not heard as buzz first.
+const ANALOG_FALLBACK_DELAY: Duration = Duration::from_millis(700);
+/// ...and not within this long after the last decoded digital activity.
+const ANALOG_AFTER_DIGITAL: Duration = Duration::from_millis(1500);
 
 enum ScanPhase {
     Settle(u32),
@@ -324,15 +336,27 @@ fn run(
     // Digital mode: discriminator audio goes to dsd-neo, its decoded voice to the speaker.
     let mut decoder: Option<Decoder> = None;
     let mut decoded: Vec<f32> = Vec::new();
+    let mut protocols = cfg.protocols;
+    let allowed = Arc::new(AtomicU32::new(protocols.0));
+    let mut last_digital = Instant::now() - ANALOG_AFTER_DIGITAL;
+    let mut open_since: Option<Instant> = None;
+    let mut last_act = 0u64;
+    let mut analog8k: Vec<f32> = Vec::new();
     let sync_decoder = |mode: Mode,
+                            protocols: Protocols,
                             decoder: &mut Option<Decoder>,
                             audio: &mut Option<AudioOut>,
                             analog_rate: u32,
                             on_error: &mut ErrorSink| {
         let want = mode == Mode::Digital;
+        let flag = protocols.dsd_flag();
+        if want && decoder.as_ref().is_some_and(|d| d.flag() != flag) {
+            *decoder = None; // restart with the decoder for the new protocol set
+            on_event(ApiEvent::Calls(Vec::new()));
+        }
         if want && decoder.is_none() {
             match decoder::find_executable() {
-                Some(exe) => match Decoder::spawn(&exe, on_event.clone()) {
+                Some(exe) => match Decoder::spawn(&exe, flag, allowed.clone(), on_event.clone()) {
                     Ok(d) => *decoder = Some(d),
                     Err(e) => on_error(e, false),
                 },
@@ -354,7 +378,7 @@ fn run(
             }
         }
     };
-    sync_decoder(cfg.mode, &mut decoder, &mut audio, demod.audio_rate(), &mut on_error);
+    sync_decoder(cfg.mode, protocols, &mut decoder, &mut audio, demod.audio_rate(), &mut on_error);
 
     loop {
         // Apply pending commands between reads.
@@ -400,7 +424,7 @@ fn run(
                 Command::SetMode(m) => {
                     if m != demod.mode() {
                         demod = demod.with_mode(m, vfo_offset as f64);
-                        sync_decoder(m, &mut decoder, &mut audio, demod.audio_rate(), &mut on_error);
+                        sync_decoder(m, protocols, &mut decoder, &mut audio, demod.audio_rate(), &mut on_error);
                     }
                     Ok(())
                 }
@@ -444,6 +468,12 @@ fn run(
                 Command::StopScan => {
                     scan = None;
                     on_scan(ScanEvent::Status { state: "off", freq_hz: 0 });
+                    Ok(())
+                }
+                Command::SetProtocols(p) => {
+                    protocols = p;
+                    allowed.store(p.0, Ordering::Relaxed);
+                    sync_decoder(demod.mode(), protocols, &mut decoder, &mut audio, demod.audio_rate(), &mut on_error);
                     Ok(())
                 }
                 Command::SetScanThreshold(db) => {
@@ -529,7 +559,7 @@ fn run(
                         let (_, mut hits) = scanner::detect(&bins, center, sample_rate, &sc.cfg, SCAN_CHANNEL_BW, |f| {
                             lockouts.contains(&f) || skip.contains_key(&f)
                         });
-                        if dec_act.is_some() && sc.cfg.skip_carriers {
+                        if dec_act.is_some() && sc.cfg.skip_carriers && !protocols.has_fm() {
                             hits.retain(|h| {
                                 scanner::occupied_width(&bins, center, sample_rate, h.freq_hz, SCAN_CHANNEL_BW)
                                     >= SCAN_MIN_DIGITAL_WIDTH_HZ
@@ -572,7 +602,12 @@ fn run(
                     sc.fft.process(&iq);
                     let mut next = ScanPhase::Hold { freq, quiet_since, measured: measured + 1, started, act0 };
                     // Digital: nothing decodable here (steady carrier, analog, data) -> move on.
-                    let undecoded = act0.is_some() && dec_act == act0 && now - started >= SCAN_DIGITAL_GRACE;
+                    // Digital: nothing decodable here (steady carrier, analog, data), or only
+                    // a protocol the user did not select -> move on. With FM on, analog counts.
+                    let blocked = decoder.as_ref().is_some_and(|d| d.blocked());
+                    let undecoded = act0.is_some()
+                        && (blocked
+                            || (!protocols.has_fm() && dec_act == act0 && now - started >= SCAN_DIGITAL_GRACE));
                     if undecoded {
                         let locked = sc.cfg.undecoded == scanner::Undecoded::Lock;
                         if locked {
@@ -639,8 +674,30 @@ fn run(
         if let Some(d) = decoder.as_mut() {
             d.feed(&audio_buf);
             d.take_audio(&mut decoded);
+            let now = Instant::now();
+            let act = d.activity();
+            if act != last_act || !decoded.is_empty() {
+                last_act = act;
+                last_digital = now;
+            }
+            if d.blocked() {
+                decoded.clear(); // a protocol the user did not select
+            }
+            open_since = if open { open_since.or(Some(now)) } else { None };
+            // Digital + FM: plain analog FM when no digital call is on air.
+            let analog = protocols.has_fm()
+                && !d.blocked()
+                && decoded.is_empty()
+                && now - last_digital >= ANALOG_AFTER_DIGITAL
+                && open_since.is_some_and(|t| now - t >= ANALOG_FALLBACK_DELAY);
+            if analog {
+                // 48 kHz -> 8 kHz (the decoder's output rate); the demod already low-passed it.
+                let k = (demod.audio_rate() / decoder::OUTPUT_RATE).max(1) as usize;
+                analog8k.clear();
+                analog8k.extend(audio_buf.chunks(k).map(|c| c.iter().sum::<f32>() / c.len() as f32));
+            }
             if let Some(a) = audio.as_mut() {
-                a.push(&decoded);
+                a.push(if analog { &analog8k } else { &decoded });
             }
             if !d.is_alive() {
                 on_error("dsd-neo stopped unexpectedly".into(), false);

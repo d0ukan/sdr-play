@@ -25,6 +25,7 @@ pub fn run() {
             commands::stop_scan,
             commands::scan_skip,
             commands::set_scan_threshold,
+            commands::set_protocols,
             commands::set_lockouts,
             commands::start_recording,
             commands::stop_recording,

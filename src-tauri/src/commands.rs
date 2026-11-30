@@ -172,6 +172,11 @@ pub fn scan_skip(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn set_protocols(state: State<'_, AppState>, protocols: crate::decoder::Protocols) -> Result<(), String> {
+    state.send(Command::SetProtocols(protocols))
+}
+
+#[tauri::command]
 pub fn set_scan_threshold(state: State<'_, AppState>, db: f32) -> Result<(), String> {
     state.send(Command::SetScanThreshold(db.clamp(3.0, 40.0)))
 }

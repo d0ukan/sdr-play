@@ -237,3 +237,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 .zoom-ctl .icon { padding: 2px 8px; font-size: 14px; }
 .zoom-ctl .zoom-level { font-family: ui-monospace, Consolas, monospace; font-size: 12px; min-width: 44px; }
 .pane canvas.dragging { cursor: grabbing; }
+
+/* Protocol toggles (digital mode) */
+.protocols { margin-top: 8px; }
+.proto-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.pchip { padding: 2px 8px; font-size: 11px; color: var(--muted); border-radius: 5px; }
+.pchip.on { background: #083344; border-color: var(--accent); color: var(--accent); }
+.proto-note { color: var(--warn); font-size: 11px; margin-top: 4px; }

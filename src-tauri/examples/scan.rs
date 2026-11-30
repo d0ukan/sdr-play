@@ -43,6 +43,8 @@ fn main() -> Result<(), String> {
         raster_hz: 12_500,
         threshold_db: thr,
         hang_ms: 2000,
+        skip_carriers: true,
+        undecoded: Default::default(),
     }))?;
     std::thread::sleep(Duration::from_secs(secs));
     Ok(())

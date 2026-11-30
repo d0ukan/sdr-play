@@ -6,8 +6,10 @@
 //! (`--api`), which [`api`] turns into [`CallInfo`] lists.
 
 pub mod api;
+pub mod protocols;
 
 pub use api::{ApiEvent, CallInfo, QualityInfo};
+pub use protocols::Protocols;
 
 use ringbuf::traits::{Consumer, Producer, Split};
 use ringbuf::{HeapCons, HeapRb};
@@ -16,7 +18,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Rate of the discriminator audio we feed in.
@@ -44,16 +46,20 @@ pub struct Decoder {
     scale: f32,
     dropped: u64,
     activity: Arc<AtomicU64>,
+    blocked: Arc<AtomicBool>,
+    flag: &'static str,
 }
 
 impl Decoder {
-    pub fn spawn(exe: &Path, on_event: EventSink) -> Result<Self, String> {
+    /// `flag`: dsd-neo frame type (see [`Protocols::dsd_flag`]). `allowed`: live
+    /// [`Protocols`] bits; calls of other protocols are hidden and muted.
+    pub fn spawn(exe: &Path, flag: &'static str, allowed: Arc<AtomicU32>, on_event: EventSink) -> Result<Self, String> {
         let port = free_port()?;
         let mut cmd = Command::new(exe);
         // -ft (DMR + P25 Phase 1/2) locks in ~0.2-0.7 s; -fa hunts every protocol and
         // symbol rate and took 2-5 s per call in measurements. Override for testing
         // with SDR_PLAY_DSD_MODE (e.g. "-fa").
-        let mode = std::env::var("SDR_PLAY_DSD_MODE").unwrap_or_else(|_| "-ft".into());
+        let mode = std::env::var("SDR_PLAY_DSD_MODE").unwrap_or_else(|_| flag.into());
         cmd.args([mode.as_str(), "-i", "-", "-s", &INPUT_RATE.to_string(), "-o", "-", "--api", &port.to_string()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -122,28 +128,52 @@ impl Decoder {
         })?;
 
         let activity = Arc::new(AtomicU64::new(0));
-        let act = activity.clone();
+        let blocked = Arc::new(AtomicBool::new(false));
+        let (act, blk) = (activity.clone(), blocked.clone());
         spawn("dsd-api", move || {
             if let Err(e) = api::run(port, |ev| {
-                let synced = match &ev {
-                    ApiEvent::Calls(calls) => calls.iter().any(|c| c.active),
-                    ApiEvent::Quality(_) => true,
+                let ok = Protocols(allowed.load(Ordering::Relaxed));
+                let ev = match ev {
+                    ApiEvent::Calls(calls) => {
+                        let active = |c: &CallInfo| c.active && !c.protocol.is_empty();
+                        let heard = calls.iter().any(|c| active(c) && ok.allows(&c.protocol));
+                        let other = calls.iter().any(|c| active(c) && !ok.allows(&c.protocol));
+                        blk.store(other && !heard, Ordering::Relaxed);
+                        if heard {
+                            act.fetch_add(1, Ordering::Relaxed);
+                        }
+                        ApiEvent::Calls(calls.into_iter().filter(|c| c.protocol.is_empty() || ok.allows(&c.protocol)).collect())
+                    }
+                    ApiEvent::Quality(q) => {
+                        if blk.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        act.fetch_add(1, Ordering::Relaxed);
+                        ApiEvent::Quality(q)
+                    }
                 };
-                if synced {
-                    act.fetch_add(1, Ordering::Relaxed);
-                }
                 on_event(ev)
             }) {
                 eprintln!("{e}");
             }
         })?;
 
-        Ok(Self { child, tx: Some(tx), audio: cons, scale: input_scale(), dropped: 0, activity })
+        Ok(Self { child, tx: Some(tx), audio: cons, scale: input_scale(), dropped: 0, activity, blocked, flag })
     }
 
     /// Counter that grows whenever the decoder reports a synced call or voice quality.
     pub fn activity(&self) -> u64 {
         self.activity.load(Ordering::Relaxed)
+    }
+
+    /// A call of a protocol the user did not select is on air (its audio is muted).
+    pub fn blocked(&self) -> bool {
+        self.blocked.load(Ordering::Relaxed)
+    }
+
+    /// The dsd-neo frame-type option this process runs with.
+    pub fn flag(&self) -> &'static str {
+        self.flag
     }
 
     /// Input blocks dropped because the decoder fell behind (should stay 0).

@@ -41,7 +41,11 @@ export interface StartConfig {
   squelchDb: number | null;
   volume: number;
   audio: boolean;
+  protocols: Protocol[];
 }
+
+export type Protocol = "dmr" | "p25" | "nxdn" | "dstar" | "ysf" | "dpmr" | "fm";
+export const setProtocols = (protocols: Protocol[]) => invoke<void>("set_protocols", { protocols });
 
 export interface StartInfo {
   tuner: string;
