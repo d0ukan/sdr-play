@@ -42,6 +42,8 @@ export interface StartConfig {
   volume: number;
   audio: boolean;
   protocols: Protocol[];
+  /** Decode APRS in FM mode. */
+  aprs: boolean;
 }
 
 export type Protocol = "dmr" | "p25" | "nxdn" | "dstar" | "ysf" | "dpmr" | "fm" | "am";
@@ -196,3 +198,26 @@ export const openRecordingsDir = () => invoke<void>("open_recordings_dir");
 
 /** Native menu item clicked (its id). */
 export const onMenu = (cb: (id: string) => void): Promise<UnlistenFn> => listen<string>("menu", (e) => cb(e.payload));
+
+/** One received APRS packet. */
+export interface AprsPacket {
+  timeMs: number;
+  freqHz: number;
+  source: string;
+  dest: string;
+  path: string;
+  kind: "position" | "message" | "status" | "object" | "weather" | "telemetry" | "other";
+  lat: number | null;
+  lon: number | null;
+  symbol: string;
+  name: string;
+  text: string;
+  raw: string;
+}
+
+/** `protocol` filters by packet kind here. */
+export const aprsQuery = (filter: LogFilter) => invoke<AprsPacket[]>("aprs_query", { filter });
+export const setAprs = (on: boolean) => invoke<void>("set_aprs", { on });
+export const openMap = (lat: number, lon: number) => invoke<void>("open_map", { lat, lon });
+export const onAprsPacket = (cb: (p: AprsPacket) => void): Promise<UnlistenFn> =>
+  listen<AprsPacket>("aprs-packet", (e) => cb(e.payload));

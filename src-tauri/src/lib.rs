@@ -1,3 +1,4 @@
+pub mod aprs;
 pub mod audio;
 pub mod calllog;
 pub mod decoder;
@@ -35,6 +36,9 @@ pub fn run() {
             commands::set_scan_threshold,
             commands::set_protocols,
             commands::log_query,
+            commands::aprs_query,
+            commands::set_aprs,
+            commands::open_map,
             commands::log_export,
             commands::open_log_dir,
             commands::open_recordings_dir,

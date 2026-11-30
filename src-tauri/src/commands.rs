@@ -89,6 +89,11 @@ pub fn start(
     let listen = Arc::new(AtomicU32::new(0));
     let mut config = args.config;
     config.listen_hz = Some(listen.clone());
+    let (aprs_log, aprs_app) = (log.clone(), app.clone());
+    config.on_aprs = Some(crate::aprs::AprsSink(Arc::new(move |p| {
+        aprs_log.on_aprs(&p);
+        let _ = aprs_app.emit("aprs-packet", p);
+    })));
 
     let dev = RtlSdr::open(args.device_index)?;
     let tuner = dev.tuner_name().to_string();
@@ -133,6 +138,16 @@ pub fn start(
 #[tauri::command]
 pub fn stop(state: State<'_, AppState>) {
     state.stop_engine();
+}
+
+#[tauri::command]
+pub fn aprs_query(state: State<'_, AppState>, filter: Filter) -> Result<Vec<crate::aprs::AprsPacket>, String> {
+    state.log()?.aprs_query(&filter)
+}
+
+#[tauri::command]
+pub fn set_aprs(state: State<'_, AppState>, on: bool) -> Result<(), String> {
+    state.send(Command::SetAprs(on))
 }
 
 #[tauri::command]
@@ -190,6 +205,22 @@ fn open_folder(dir: std::path::PathBuf) -> Result<(), String> {
         .to_string()
         .trim_start_matches(r"\\?\")
         .to_string();
+    open_with_shell(&shown)
+}
+
+/// Opens a received station's position on OpenStreetMap in the default browser.
+#[tauri::command]
+pub fn open_map(lat: f64, lon: f64) -> Result<(), String> {
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+        return Err("invalid position".into());
+    }
+    open_with_shell(&format!(
+        "https://www.openstreetmap.org/?mlat={lat:.5}&mlon={lon:.5}#map=14/{lat:.5}/{lon:.5}"
+    ))
+}
+
+/// Folder or URL -> the system's default handler.
+fn open_with_shell(target: &str) -> Result<(), String> {
     #[cfg(windows)]
     let opener = "explorer";
     #[cfg(target_os = "macos")]
@@ -197,7 +228,7 @@ fn open_folder(dir: std::path::PathBuf) -> Result<(), String> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let opener = "xdg-open";
     std::process::Command::new(opener)
-        .arg(shown)
+        .arg(target)
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())

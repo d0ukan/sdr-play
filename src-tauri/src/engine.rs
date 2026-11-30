@@ -46,6 +46,10 @@ pub struct EngineConfig {
     /// Updated with the listening frequency (Hz) while listening, for the call log.
     #[serde(skip)]
     pub listen_hz: Option<Arc<AtomicU32>>,
+    /// Decode APRS packets from the audio in FM mode.
+    pub aprs: bool,
+    #[serde(skip)]
+    pub on_aprs: Option<crate::aprs::AprsSink>,
 }
 
 impl Default for EngineConfig {
@@ -64,6 +68,8 @@ impl Default for EngineConfig {
             audio: true,
             protocols: Protocols::default(),
             listen_hz: None,
+            aprs: true,
+            on_aprs: None,
         }
     }
 }
@@ -90,6 +96,8 @@ pub enum Command {
     ScanSkip,
     /// Digital mode: which protocols to hear.
     SetProtocols(Protocols),
+    /// Decode APRS in FM mode.
+    SetAprs(bool),
     /// Live change of the scan threshold (dB above the noise floor).
     SetScanThreshold(f32),
     /// Channels the scanner never stops on.
@@ -333,6 +341,8 @@ fn run(
     let mut demod = Demodulator::new(cfg.mode, sample_rate, vfo_offset as f64);
     demod.set_squelch(cfg.squelch_db);
     let mut squelch_db = cfg.squelch_db;
+    let mut aprs_on = cfg.aprs;
+    let mut aprs_rx: Option<crate::aprs::Receiver> = None;
     // Digital mode with AM as the analog fallback: a second, AM demodulator on the same channel.
     let mut aux: Option<Demodulator> = None;
     let mut aux_buf: Vec<f32> = Vec::new();
@@ -544,6 +554,10 @@ fn run(
                         state: "off",
                         freq_hz: 0,
                     });
+                    Ok(())
+                }
+                Command::SetAprs(on) => {
+                    aprs_on = on;
                     Ok(())
                 }
                 Command::SetProtocols(p) => {
@@ -829,6 +843,15 @@ fn run(
             );
         }
         let (p, mut open) = demod.process(&iq, &mut audio_buf);
+        // APRS: 1200 baud packets in FM audio.
+        if aprs_on && demod.mode() == Mode::Nfm && cfg.on_aprs.is_some() {
+            let rx = aprs_rx.get_or_insert_with(|| crate::aprs::Receiver::new(demod.audio_rate()));
+            let freq = (center as i64 + vfo_offset as i64) as u32;
+            let sink = cfg.on_aprs.as_ref().unwrap();
+            rx.process(&audio_buf, freq, |pkt| (sink.0)(pkt));
+        } else {
+            aprs_rx = None;
+        }
         let mut analog_src = &audio_buf;
         if let Some(a) = aux.as_mut() {
             // AM fallback: its own squelch decides when analog audio is on air.

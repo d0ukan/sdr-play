@@ -1,6 +1,7 @@
 //! Persistent call log (SQLite). One row per call: who talked on which
 //! frequency and protocol, for how long, and how clean the decode was.
 
+use crate::aprs::AprsPacket;
 use crate::decoder::{CallInfo, QualityInfo};
 use rusqlite::{params, params_from_iter, Connection};
 use serde::{Deserialize, Serialize};
@@ -121,6 +122,22 @@ impl CallLog {
                  ber_pct REAL
              );
              CREATE INDEX IF NOT EXISTS calls_start ON calls(start_ms);
+             CREATE TABLE IF NOT EXISTS aprs (
+                 id INTEGER PRIMARY KEY,
+                 time_ms INTEGER NOT NULL,
+                 freq_hz INTEGER NOT NULL,
+                 source TEXT NOT NULL,
+                 dest TEXT NOT NULL,
+                 path TEXT NOT NULL,
+                 kind TEXT NOT NULL,
+                 lat REAL,
+                 lon REAL,
+                 symbol TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 text TEXT NOT NULL,
+                 raw TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS aprs_time ON aprs(time_ms);
              -- Calls left open by a crash or a power cut are closed at their start.
              UPDATE calls SET end_ms = start_ms WHERE end_ms IS NULL;",
         )
@@ -219,6 +236,65 @@ impl CallLog {
                 close(&conn, &o, now);
             }
         }
+    }
+
+    pub fn on_aprs(&self, p: &AprsPacket) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "INSERT INTO aprs (time_ms, freq_hz, source, dest, path, kind, lat, lon, symbol, name, text, raw)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![p.time_ms, p.freq_hz, p.source, p.dest, p.path, p.kind, p.lat, p.lon, p.symbol, p.name, p.text, p.raw],
+        );
+    }
+
+    /// APRS packets, newest first. `text` matches station, name and text.
+    pub fn aprs_query(&self, f: &Filter) -> Result<Vec<AprsPacket>, String> {
+        use rusqlite::types::Value;
+        let mut conds = Vec::new();
+        let mut args: Vec<Value> = Vec::new();
+        if f.from_ms > 0 {
+            conds.push("time_ms >= ?");
+            args.push(Value::Integer(f.from_ms));
+        }
+        if !f.protocol.is_empty() {
+            conds.push("kind = ?");
+            args.push(Value::Text(f.protocol.clone()));
+        }
+        let text = f.text.trim();
+        if !text.is_empty() {
+            conds.push("(source LIKE ? OR name LIKE ? OR text LIKE ?)");
+            for _ in 0..3 {
+                args.push(Value::Text(format!("%{text}%")));
+            }
+        }
+        let sql = if conds.is_empty() { String::new() } else { format!("WHERE {}", conds.join(" AND ")) };
+        let limit = if f.limit == 0 { 500 } else { f.limit.min(10_000) };
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT time_ms, freq_hz, source, dest, path, kind, lat, lon, symbol, name, text, raw
+                 FROM aprs {sql} ORDER BY time_ms DESC LIMIT {limit}"
+            ))
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params_from_iter(args.iter()), |r| {
+                Ok(AprsPacket {
+                    time_ms: r.get(0)?,
+                    freq_hz: r.get(1)?,
+                    source: r.get(2)?,
+                    dest: r.get(3)?,
+                    path: r.get(4)?,
+                    kind: r.get(5)?,
+                    lat: r.get(6)?,
+                    lon: r.get(7)?,
+                    symbol: r.get(8)?,
+                    name: r.get(9)?,
+                    text: r.get(10)?,
+                    raw: r.get(11)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
 
     /// Adds a BER sample to every call on air.

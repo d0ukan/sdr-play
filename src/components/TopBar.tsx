@@ -25,6 +25,8 @@ interface Props {
   onToggleSettings: () => void;
   logOpen: boolean;
   onToggleLog: () => void;
+  aprsOpen: boolean;
+  onToggleAprs: () => void;
 }
 
 export function TopBar(p: Props) {
@@ -126,6 +128,13 @@ export function TopBar(p: Props) {
         title="Kaydedilen çağrılar: ara, filtrele, CSV'ye aktar"
       >
         Log
+      </button>
+      <button
+        className={p.aprsOpen ? "btn aprs-btn active" : "btn aprs-btn"}
+        onClick={p.onToggleAprs}
+        title="APRS paketleri: istasyonlar, konumlar, mesajlar"
+      >
+        APRS
       </button>
       <button
         className={p.settingsOpen ? "icon gear active" : "icon gear"}

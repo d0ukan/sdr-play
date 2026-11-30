@@ -4,13 +4,14 @@ import { ProtocolChips } from "./ProtocolChips";
 const STEPS = [1e3, 5e3, 6.25e3, 10e3, 12.5e3, 25e3, 100e3, 1e6];
 const FFT_SIZES = [1024, 2048, 4096, 8192, 16384];
 
-export type SettingsSection = "device" | "display" | "digital" | "scan" | "log" | "about";
+export type SettingsSection = "device" | "display" | "digital" | "scan" | "aprs" | "log" | "about";
 
 const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "device", label: "Cihaz" },
   { id: "display", label: "Görünüm" },
   { id: "digital", label: "Dijital" },
   { id: "scan", label: "Tarama" },
+  { id: "aprs", label: "APRS" },
   { id: "log", label: "Kayıtlar" },
   { id: "about", label: "Kısayollar ve hakkında" },
 ];
@@ -21,6 +22,7 @@ const SHORTCUTS: [string, string][] = [
   ["F7", "Taramada bu frekansı atla"],
   ["Ctrl + 1 … 4", "Mod: Dijital, FM, AM, Radyo"],
   ["Ctrl + L", "Çağrı kaydı"],
+  ["Ctrl + P", "APRS paketleri"],
   ["Ctrl + ,", "Ayarlar"],
   ["Ctrl + E", "Çağrı kaydını CSV'ye aktar"],
   ["Ctrl + tekerlek", "Spektrumu yakınlaştır"],
@@ -61,6 +63,11 @@ interface Props {
   skipCarriers: boolean;
   onSkipCarriers: (v: boolean) => void;
   onOpenLogDir: () => void;
+  aprsOn: boolean;
+  onAprsOn: (on: boolean) => void;
+  aprsFreqHz: number;
+  onAprsFreq: (hz: number) => void;
+  onTuneAprs: () => void;
   onOpenRecDir: () => void;
 }
 
@@ -119,6 +126,28 @@ export function SettingsPanel(p: Props) {
             <Row label="Taşıyıcıları geç">
               <input type="checkbox" checked={p.skipCarriers} onChange={(e) => p.onSkipCarriers(e.target.checked)} />
               <small>Dijitalde modülasyonsuz parazitleri yok say</small>
+            </Row>
+          </Section>
+        )}
+        {p.section === "aprs" && (
+          <Section title="APRS" hint="1200 baud paket radyo: istasyon konumları, mesajlar, hava durumu.">
+            <Row label="APRS çöz">
+              <input type="checkbox" checked={p.aprsOn} onChange={(e) => p.onAprsOn(e.target.checked)} />
+              <small>FM modundaki her frekansta paketleri çöz ve kaydet</small>
+            </Row>
+            <Row label="APRS frekansı">
+              <input
+                type="number"
+                step={0.0125}
+                value={p.aprsFreqHz / 1e6}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (v >= 24 && v <= 1766) p.onAprsFreq(Math.round(v * 1e6));
+                }}
+              />
+              <span className="muted">MHz</span>
+              <button className="btn" onClick={p.onTuneAprs}>Şimdi git</button>
+              <small>Türkiye/Avrupa: 144.800 · ABD: 144.390</small>
             </Row>
           </Section>
         )}

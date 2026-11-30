@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsPanel, type SettingsSection } from "./components/SettingsPanel";
 import { LogView } from "./components/LogView";
+import { AprsView } from "./components/AprsView";
 import { ScanBar, type ScanState } from "./components/ScanBar";
 import { SidePanel, type FoundEntry, type HistoryEntry } from "./components/SidePanel";
 import { bandById, customBand, CUSTOM_BAND } from "./lib/bands";
@@ -56,6 +57,8 @@ export default function App() {
   const [deviceIndex, setDeviceIndex] = useState(0);
   const [running, setRunning] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [aprsOpen, setAprsOpen] = useState(false);
+  const [aprsCount, setAprsCount] = useState(0);
   const [info, setInfo] = useState<ipc.StartInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("device");
@@ -88,6 +91,8 @@ export default function App() {
   const [dbMin, setDbMin] = usePersistent("dbMin", -60);
   const [dbMax, setDbMax] = usePersistent("dbMax", -10);
   const [autoLevelOn, setAutoLevelOn] = usePersistent("autoLevel", true);
+  const [aprsOn, setAprsOn] = usePersistent("aprsOn", true);
+  const [aprsFreq, setAprsFreq] = usePersistent("aprsFreqHz", 144_800_000);
   const [bandId, setBandId] = usePersistent("scanBand", "uhf");
   const [customRange, setCustomRange] = usePersistent("scanCustomRange", { start: 433, end: 434 });
   const [lockouts, setLockoutsState] = usePersistent<number[]>("lockouts", []);
@@ -100,15 +105,28 @@ export default function App() {
 
   // Escape closes the log or settings screen.
   useEffect(() => {
-    if (!logOpen && !settingsOpen) return;
+    if (!logOpen && !settingsOpen && !aprsOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setLogOpen(false);
       setSettingsOpen(false);
+      setAprsOpen(false);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [logOpen, settingsOpen]);
+  }, [logOpen, settingsOpen, aprsOpen]);
+
+  // APRS packets: count them and show the latest in the status bar.
+  useEffect(() => {
+    const un = ipc.onAprsPacket((p) => {
+      setAprsCount((n) => n + 1);
+      const what = p.kind === "message" ? `mesaj → ${p.name}` : p.kind === "position" ? "konum" : p.kind;
+      setMessage(`APRS: ${p.source} · ${what}${p.text ? ` · ${p.text.slice(0, 60)}` : ""}`);
+    });
+    return () => {
+      un.then((u) => u());
+    };
+  }, []);
 
   const report = (e: unknown) => setMessage(String(e));
 
@@ -219,6 +237,7 @@ export default function App() {
           volume,
           audio: true,
           protocols,
+          aprs: aprsOn,
         },
         (f) => frameBus.push(f),
       );
@@ -355,7 +374,24 @@ export default function App() {
 
   const toggleLog = () => {
     setSettingsOpen(false);
+    setAprsOpen(false);
     setLogOpen(!logOpen);
+  };
+
+  const toggleAprs = () => {
+    setSettingsOpen(false);
+    setLogOpen(false);
+    setAprsOpen(!aprsOpen);
+  };
+
+  const tuneAprs = () => {
+    if (mode !== "nfm") changeMode("nfm");
+    tune(aprsFreq);
+  };
+
+  const changeAprsOn = (on: boolean) => {
+    setAprsOn(on);
+    whenRunning(() => ipc.setAprs(on));
   };
 
   const toggleSettings = (section?: SettingsSection) => {
@@ -363,6 +399,7 @@ export default function App() {
     if (open) refreshDevices();
     if (section) setSettingsSection(section);
     setLogOpen(false);
+    setAprsOpen(false);
     setSettingsOpen(open);
   };
 
@@ -399,6 +436,12 @@ export default function App() {
         break;
       case "log":
         toggleLog();
+        break;
+      case "aprs":
+        toggleAprs();
+        break;
+      case "aprs_tune":
+        tuneAprs();
         break;
       case "settings":
         toggleSettings();
@@ -462,6 +505,8 @@ export default function App() {
         settingsOpen={settingsOpen}
         logOpen={logOpen}
         onToggleLog={toggleLog}
+        aprsOpen={aprsOpen}
+        onToggleAprs={toggleAprs}
         onToggleSettings={() => toggleSettings()}
       />
       <div className="main">
@@ -475,6 +520,11 @@ export default function App() {
             scanThreshold={scanThreshold}
             onScanThreshold={changeThreshold}
             onOpenLogDir={() => ipc.openLogDir().catch(report)}
+          aprsOn={aprsOn}
+          onAprsOn={changeAprsOn}
+          aprsFreqHz={aprsFreq}
+          onAprsFreq={setAprsFreq}
+          onTuneAprs={tuneAprs}
             onOpenRecDir={() => ipc.openRecordingsDir().catch(report)}
             devices={devices}
             deviceIndex={deviceIndex}
@@ -513,6 +563,14 @@ export default function App() {
             onAutoLevel={autoLevel}
             autoLevel={autoLevelOn}
             onAutoLevelMode={setAutoLevelOn}
+          />
+        )}
+        {aprsOpen && (
+          <AprsView
+            onClose={() => setAprsOpen(false)}
+            onTuneAprs={tuneAprs}
+            aprsFreqHz={aprsFreq}
+            listening={running && mode === "nfm" && aprsOn}
           />
         )}
         {logOpen && (
@@ -579,6 +637,11 @@ export default function App() {
         {info && <span>{devices[deviceIndex]?.product || "SDR"} · {info.tuner}</span>}
         {running && <span>{fps} fps</span>}
         {running && <GainReadout />}
+        {aprsCount > 0 && (
+          <button className="rec" onClick={toggleAprs} title="APRS paketlerini göster">
+            APRS {aprsCount}
+          </button>
+        )}
         {running && (
           <button
             className={recStart !== null ? "rec on" : "rec"}

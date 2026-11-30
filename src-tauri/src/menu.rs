@@ -24,6 +24,7 @@ const FILE: &[Item] = &[
 
 const VIEW: &[Item] = &[
     ("log", "Çağrı kaydı", Some("CmdOrCtrl+L")),
+    ("aprs", "APRS", Some("CmdOrCtrl+P")),
     ("settings", "Ayarlar", Some("CmdOrCtrl+,")),
     ("-", "", None),
     ("zoom_in", "Spektrumu yakınlaştır", Some("CmdOrCtrl+Up")),
@@ -36,6 +37,8 @@ const MODE: &[Item] = &[
     ("mode_nfm", "FM", Some("CmdOrCtrl+2")),
     ("mode_am", "AM", Some("CmdOrCtrl+3")),
     ("mode_wfm", "Radyo (geniş FM)", Some("CmdOrCtrl+4")),
+    ("-", "", None),
+    ("aprs_tune", "APRS frekansına git", None),
 ];
 
 const SCAN: &[Item] = &[
