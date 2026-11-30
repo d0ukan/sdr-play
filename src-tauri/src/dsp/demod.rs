@@ -71,7 +71,8 @@ impl Demodulator {
         // IF stage: keep +/-110 kHz (enough for WFM), wide transition is fine because
         // the channel stage removes whatever aliases outside the final band.
         let dec_if = FirDecimator::new(lowpass(128, 110_000.0 / in_rate as f32), f_if);
-        let dec_chan = FirDecimator::new(lowpass(96, mode.channel_cutoff() / if_rate as f32), f_audio);
+        let dec_chan =
+            FirDecimator::new(lowpass(96, mode.channel_cutoff() / if_rate as f32), f_audio);
         let dec_audio = FirDecimator::new(lowpass(64, 15_000.0 / if_rate as f32), f_audio);
 
         // 50 us de-emphasis (Europe/Turkey broadcast FM), applied at the IF rate.
@@ -275,7 +276,11 @@ mod tests {
         let tail = &all[all.len() - 9600..];
         let mean: f32 = tail.iter().sum::<f32>() / tail.len() as f32;
         assert!(mean.abs() < 0.01, "residual DC {mean}");
-        assert!((d.carrier_offset_hz() - 1500.0).abs() < 50.0, "offset {}", d.carrier_offset_hz());
+        assert!(
+            (d.carrier_offset_hz() - 1500.0).abs() < 50.0,
+            "offset {}",
+            d.carrier_offset_hz()
+        );
     }
 
     #[test]

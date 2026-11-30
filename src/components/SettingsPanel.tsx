@@ -88,7 +88,7 @@ export function SettingsPanel(p: Props) {
               <ProtocolChips value={p.protocols} onChange={p.onProtocols} />
             </Row>
             <p className="hint">
-              FM açıksa, dijital çağrı yokken analog FM de duyulur (squelch üst çubukta). TETRA ve trunk takibi henüz yok.
+              FM veya AM açıksa, dijital çağrı yokken analog yayın da duyulur (squelch üst çubukta; ikisi birden açıksa FM). TETRA ve trunk takibi henüz yok.
             </p>
           </Section>
         )}

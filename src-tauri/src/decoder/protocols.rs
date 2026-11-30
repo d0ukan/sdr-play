@@ -4,7 +4,7 @@
 use serde::Deserialize;
 
 /// Set of protocols, from the UI as names: "dmr", "p25", "nxdn", "dstar", "ysf",
-/// "dpmr" and "fm" (analog FM heard when no digital call is decoded).
+/// "dpmr", "fm" and "am" (analog heard when no digital call is decoded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(from = "Vec<String>")]
 pub struct Protocols(pub u32);
@@ -17,10 +17,21 @@ impl Protocols {
     pub const YSF: u32 = 16;
     pub const DPMR: u32 = 32;
     pub const FM: u32 = 64;
+    pub const AM: u32 = 128;
     const DIGITAL: u32 = 63;
 
     pub fn has_fm(self) -> bool {
         self.0 & Self::FM != 0
+    }
+
+    /// Only AM is wanted as the analog fallback (FM wins when both are on).
+    pub fn am_only(self) -> bool {
+        self.0 & Self::AM != 0 && !self.has_fm()
+    }
+
+    /// Analog (FM or AM) is heard too, so plain carriers and undecodable signals count.
+    pub fn has_analog(self) -> bool {
+        self.0 & (Self::FM | Self::AM) != 0
     }
 
     /// dsd-neo frame-type option. Single protocols get their own fast decoder,
@@ -80,6 +91,7 @@ impl From<Vec<String>> for Protocols {
                 "ysf" => Self::YSF,
                 "dpmr" => Self::DPMR,
                 "fm" => Self::FM,
+                "am" => Self::AM,
                 _ => 0,
             })
             .fold(0, |a, b| a | b);
@@ -96,7 +108,11 @@ mod tests {
     use super::*;
 
     fn p(names: &[&str]) -> Protocols {
-        names.iter().map(|s| s.to_string()).collect::<Vec<_>>().into()
+        names
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .into()
     }
 
     #[test]

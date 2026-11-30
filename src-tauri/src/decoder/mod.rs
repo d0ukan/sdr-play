@@ -1,4 +1,4 @@
-﻿//! Digital voice decoding through an external `dsd-neo` process.
+//! Digital voice decoding through an external `dsd-neo` process.
 //!
 //! The engine feeds 48 kHz NFM discriminator audio (PCM16LE mono) on stdin.
 //! dsd-neo writes decoded voice to stdout (s16le, 8 kHz, 2 channels: DMR slot 1/2,
@@ -17,8 +17,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::Arc;
 
 /// Rate of the discriminator audio we feed in.
@@ -33,7 +33,10 @@ const DEFAULT_INPUT_SCALE: f32 = 26_000.0;
 const INPUT_QUEUE: usize = 256;
 
 fn input_scale() -> f32 {
-    std::env::var("SDR_PLAY_DSD_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_INPUT_SCALE)
+    std::env::var("SDR_PLAY_DSD_SCALE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_INPUT_SCALE)
 }
 
 /// Receives call lists and quality updates from the decoder.
@@ -53,17 +56,32 @@ pub struct Decoder {
 impl Decoder {
     /// `flag`: dsd-neo frame type (see [`Protocols::dsd_flag`]). `allowed`: live
     /// [`Protocols`] bits; calls of other protocols are hidden and muted.
-    pub fn spawn(exe: &Path, flag: &'static str, allowed: Arc<AtomicU32>, on_event: EventSink) -> Result<Self, String> {
+    pub fn spawn(
+        exe: &Path,
+        flag: &'static str,
+        allowed: Arc<AtomicU32>,
+        on_event: EventSink,
+    ) -> Result<Self, String> {
         let port = free_port()?;
         let mut cmd = Command::new(exe);
         // -ft (DMR + P25 Phase 1/2) locks in ~0.2-0.7 s; -fa hunts every protocol and
         // symbol rate and took 2-5 s per call in measurements. Override for testing
         // with SDR_PLAY_DSD_MODE (e.g. "-fa").
         let mode = std::env::var("SDR_PLAY_DSD_MODE").unwrap_or_else(|_| flag.into());
-        cmd.args([mode.as_str(), "-i", "-", "-s", &INPUT_RATE.to_string(), "-o", "-", "--api", &port.to_string()])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args([
+            mode.as_str(),
+            "-i",
+            "-",
+            "-s",
+            &INPUT_RATE.to_string(),
+            "-o",
+            "-",
+            "--api",
+            &port.to_string(),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -142,7 +160,12 @@ impl Decoder {
                         if heard {
                             act.fetch_add(1, Ordering::Relaxed);
                         }
-                        ApiEvent::Calls(calls.into_iter().filter(|c| c.protocol.is_empty() || ok.allows(&c.protocol)).collect())
+                        ApiEvent::Calls(
+                            calls
+                                .into_iter()
+                                .filter(|c| c.protocol.is_empty() || ok.allows(&c.protocol))
+                                .collect(),
+                        )
                     }
                     ApiEvent::Quality(q) => {
                         if blk.load(Ordering::Relaxed) {
@@ -158,7 +181,16 @@ impl Decoder {
             }
         })?;
 
-        Ok(Self { child, tx: Some(tx), audio: cons, scale: input_scale(), dropped: 0, activity, blocked, flag })
+        Ok(Self {
+            child,
+            tx: Some(tx),
+            audio: cons,
+            scale: input_scale(),
+            dropped: 0,
+            activity,
+            blocked,
+            flag,
+        })
     }
 
     /// Counter that grows whenever the decoder reports a synced call or voice quality.
@@ -215,7 +247,11 @@ impl Drop for Decoder {
 }
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) -> Result<(), String> {
-    std::thread::Builder::new().name(name.into()).spawn(f).map(|_| ()).map_err(|e| e.to_string())
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(f)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 fn free_port() -> Result<u16, String> {
@@ -226,7 +262,11 @@ fn free_port() -> Result<u16, String> {
 /// Finds the dsd-neo executable: `SDR_PLAY_DSD` env var, next to our executable,
 /// then the development copy under `tools/`.
 pub fn find_executable() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "dsd-neo.exe" } else { "dsd-neo" };
+    let name = if cfg!(windows) {
+        "dsd-neo.exe"
+    } else {
+        "dsd-neo"
+    };
     let mut candidates = Vec::new();
     if let Ok(p) = std::env::var("SDR_PLAY_DSD") {
         candidates.push(PathBuf::from(p));
@@ -238,7 +278,12 @@ pub fn find_executable() -> Option<PathBuf> {
         }
     }
     candidates.push(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("tools").join("dsd-neo").join("bin").join(name),
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("tools")
+            .join("dsd-neo")
+            .join("bin")
+            .join(name),
     );
     candidates.into_iter().find(|p| p.is_file())
 }

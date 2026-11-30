@@ -11,7 +11,11 @@ const FILE: &[Item] = &[
     ("start", "Başlat / durdur", Some("F5")),
     ("record", "Ham sinyal kaydı başlat / durdur", None),
     ("-", "", None),
-    ("export_csv", "Çağrı kaydını CSV'ye aktar", Some("CmdOrCtrl+E")),
+    (
+        "export_csv",
+        "Çağrı kaydını CSV'ye aktar",
+        Some("CmdOrCtrl+E"),
+    ),
     ("open_logs", "Kayıt klasörünü aç", None),
     ("open_recordings", "Ham sinyal klasörünü aç", None),
     ("-", "", None),

@@ -59,7 +59,10 @@ fn convert(raw: RawSlot) -> CallInfo {
         (1, true) => ("CC".to_string(), raw.receive_value.to_string()),
         (2, true) => ("RAN".to_string(), raw.receive_value.to_string()),
         // NAC: hex as programmed in radios, then decimal.
-        (3, true) => ("NAC".to_string(), format!("#{:03X} / {}", raw.receive_value, raw.receive_value)),
+        (3, true) => (
+            "NAC".to_string(),
+            format!("#{:03X} / {}", raw.receive_value, raw.receive_value),
+        ),
         _ => (String::new(), String::new()),
     };
     let pick = |text: String, id: u64| {
@@ -147,9 +150,14 @@ pub fn parse_quality(line: &str) -> Option<QualityInfo> {
             .iter()
             .filter(|s| s.valid)
             .map(|s| s.errs_per_frame / P2_FRAME_BITS * 100.0)
-            .fold(None, |acc: Option<f32>, x| Some(acc.map_or(x, |a| a.max(x))))
+            .fold(None, |acc: Option<f32>, x| {
+                Some(acc.map_or(x, |a| a.max(x)))
+            })
     };
-    Some(QualityInfo { voice_ok_pct, ber_pct })
+    Some(QualityInfo {
+        voice_ok_pct,
+        ber_pct,
+    })
 }
 
 pub enum ApiEvent {
@@ -233,9 +241,17 @@ mod tests {
     fn parses_dmr_slot2_and_ignores_other_topics() {
         let line = r#"{"type":"call","seq":3,"slots":[{"slot":1,"state":3,"protocol_label":"DMR","tg_id":9,"src_id":2861234,"receive_kind":1,"receive_value":1,"receive_known":true,"enc":true}]}"#;
         let c = &parse_line(line).unwrap()[0];
-        assert_eq!((c.slot, c.active, c.talkgroup.as_str(), c.source.as_str()), (2, false, "9", "2861234"));
-        assert_eq!((c.access_kind.as_str(), c.access_value.as_str(), c.encrypted), ("CC", "1", true));
+        assert_eq!(
+            (c.slot, c.active, c.talkgroup.as_str(), c.source.as_str()),
+            (2, false, "9", "2861234")
+        );
+        assert_eq!(
+            (c.access_kind.as_str(), c.access_value.as_str(), c.encrypted),
+            ("CC", "1", true)
+        );
         assert!(parse_line(r#"{"type":"status","seq":2}"#).is_none());
-        assert!(parse_line(r#"{"type":"call","seq":1,"slots":[]}"#).unwrap().is_empty());
+        assert!(parse_line(r#"{"type":"call","seq":1,"slots":[]}"#)
+            .unwrap()
+            .is_empty());
     }
 }

@@ -74,7 +74,8 @@ impl SpectrumAnalyzer {
         for ((dst, s), w) in self.buf.iter_mut().zip(chunk).zip(&self.window) {
             *dst = s * w;
         }
-        self.fft.process_with_scratch(&mut self.buf, &mut self.scratch);
+        self.fft
+            .process_with_scratch(&mut self.buf, &mut self.scratch);
         for (a, v) in self.acc.iter_mut().zip(&self.buf) {
             *a += v.norm_sqr();
         }

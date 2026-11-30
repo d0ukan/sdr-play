@@ -30,14 +30,25 @@ pub fn list_devices() -> Vec<DeviceInfo> {
             let mut p = [0 as c_char; 256];
             let mut s = [0 as c_char; 256];
             let ok = unsafe {
-                ffi::rtlsdr_get_device_usb_strings(index, m.as_mut_ptr(), p.as_mut_ptr(), s.as_mut_ptr())
+                ffi::rtlsdr_get_device_usb_strings(
+                    index,
+                    m.as_mut_ptr(),
+                    p.as_mut_ptr(),
+                    s.as_mut_ptr(),
+                )
             } == 0;
             let (manufacturer, product, serial) = if ok {
                 unsafe { (cstr(m.as_ptr()), cstr(p.as_ptr()), cstr(s.as_ptr())) }
             } else {
                 Default::default()
             };
-            DeviceInfo { index, name, manufacturer, product, serial }
+            DeviceInfo {
+                index,
+                name,
+                manufacturer,
+                product,
+                serial,
+            }
         })
         .collect()
 }
@@ -102,7 +113,9 @@ impl RtlSdr {
     }
 
     pub fn set_sample_rate(&mut self, rate: u32) -> Result<(), String> {
-        check("set_sample_rate", unsafe { ffi::rtlsdr_set_sample_rate(self.dev, rate) })
+        check("set_sample_rate", unsafe {
+            ffi::rtlsdr_set_sample_rate(self.dev, rate)
+        })
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -110,7 +123,9 @@ impl RtlSdr {
     }
 
     pub fn set_center_freq(&mut self, hz: u32) -> Result<(), String> {
-        check("set_center_freq", unsafe { ffi::rtlsdr_set_center_freq(self.dev, hz) })
+        check("set_center_freq", unsafe {
+            ffi::rtlsdr_set_center_freq(self.dev, hz)
+        })
     }
 
     pub fn center_freq(&self) -> u32 {
@@ -132,30 +147,49 @@ impl RtlSdr {
             None => {
                 // Tuner AGC only. The RTL2832's digital AGC stays off: it rescales the
                 // samples continuously, which pumps levels and hurts digital decoding.
-                check("set_agc_mode", unsafe { ffi::rtlsdr_set_agc_mode(self.dev, 0) })?;
-                check("set_tuner_gain_mode", unsafe { ffi::rtlsdr_set_tuner_gain_mode(self.dev, 0) })
+                check("set_agc_mode", unsafe {
+                    ffi::rtlsdr_set_agc_mode(self.dev, 0)
+                })?;
+                check("set_tuner_gain_mode", unsafe {
+                    ffi::rtlsdr_set_tuner_gain_mode(self.dev, 0)
+                })
             }
             Some(g) => {
-                check("set_agc_mode", unsafe { ffi::rtlsdr_set_agc_mode(self.dev, 0) })?;
-                check("set_tuner_gain_mode", unsafe { ffi::rtlsdr_set_tuner_gain_mode(self.dev, 1) })?;
-                check("set_tuner_gain", unsafe { ffi::rtlsdr_set_tuner_gain(self.dev, g) })
+                check("set_agc_mode", unsafe {
+                    ffi::rtlsdr_set_agc_mode(self.dev, 0)
+                })?;
+                check("set_tuner_gain_mode", unsafe {
+                    ffi::rtlsdr_set_tuner_gain_mode(self.dev, 1)
+                })?;
+                check("set_tuner_gain", unsafe {
+                    ffi::rtlsdr_set_tuner_gain(self.dev, g)
+                })
             }
         }
     }
 
     pub fn set_bias_tee(&mut self, on: bool) -> Result<(), String> {
-        check("set_bias_tee", unsafe { ffi::rtlsdr_set_bias_tee(self.dev, on as c_int) })
+        check("set_bias_tee", unsafe {
+            ffi::rtlsdr_set_bias_tee(self.dev, on as c_int)
+        })
     }
 
     pub fn reset_buffer(&mut self) -> Result<(), String> {
-        check("reset_buffer", unsafe { ffi::rtlsdr_reset_buffer(self.dev) })
+        check("reset_buffer", unsafe {
+            ffi::rtlsdr_reset_buffer(self.dev)
+        })
     }
 
     /// Blocking read of interleaved unsigned 8-bit I/Q. `buf.len()` must be a multiple of 512.
     pub fn read_sync(&mut self, buf: &mut [u8]) -> Result<usize, String> {
         let mut n: c_int = 0;
         let rc = unsafe {
-            ffi::rtlsdr_read_sync(self.dev, buf.as_mut_ptr().cast(), buf.len() as c_int, &mut n)
+            ffi::rtlsdr_read_sync(
+                self.dev,
+                buf.as_mut_ptr().cast(),
+                buf.len() as c_int,
+                &mut n,
+            )
         };
         check("read_sync", rc)?;
         Ok(n as usize)
@@ -227,11 +261,19 @@ impl Drop for IqStream {
 impl RtlSdr {
     /// Starts streaming. `buf_len` must be a multiple of 512 bytes; `queue` is the
     /// number of blocks buffered between the USB thread and the consumer.
-    pub fn start_stream(&mut self, buf_num: u32, buf_len: u32, queue: usize) -> Result<IqStream, String> {
+    pub fn start_stream(
+        &mut self,
+        buf_num: u32,
+        buf_len: u32,
+        queue: usize,
+    ) -> Result<IqStream, String> {
         self.reset_buffer()?;
         let (tx, rx) = mpsc::sync_channel(queue);
         let dropped = Arc::new(AtomicU64::new(0));
-        let ctx = Box::new(AsyncCtx { tx, dropped: dropped.clone() });
+        let ctx = Box::new(AsyncCtx {
+            tx,
+            dropped: dropped.clone(),
+        });
         let dev = DevPtr(self.dev);
         let handle = std::thread::Builder::new()
             .name("rtlsdr-usb".into())
@@ -239,14 +281,25 @@ impl RtlSdr {
                 let dev = dev;
                 let ctx_ptr = Box::into_raw(ctx);
                 unsafe {
-                    ffi::rtlsdr_read_async(dev.0, Some(on_async_block), ctx_ptr.cast(), buf_num, buf_len);
+                    ffi::rtlsdr_read_async(
+                        dev.0,
+                        Some(on_async_block),
+                        ctx_ptr.cast(),
+                        buf_num,
+                        buf_len,
+                    );
                     // Returns after cancel_async or a USB error; dropping ctx closes the
                     // channel so the consumer sees Disconnected.
                     drop(Box::from_raw(ctx_ptr));
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(IqStream { rx, dropped, dev, handle: Some(handle) })
+        Ok(IqStream {
+            rx,
+            dropped,
+            dev,
+            handle: Some(handle),
+        })
     }
 }
 

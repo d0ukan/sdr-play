@@ -30,7 +30,9 @@ impl AudioOut {
     /// Opens the default output device. `in_rate` is the rate `push` is fed with.
     pub fn new(in_rate: u32) -> Result<Self, String> {
         let host = cpal::default_host();
-        let device = host.default_output_device().ok_or("no audio output device")?;
+        let device = host
+            .default_output_device()
+            .ok_or("no audio output device")?;
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
@@ -85,7 +87,9 @@ impl AudioOut {
         self.scratch.clear();
         self.resampler.process(samples, &mut self.scratch);
         let vol = self.volume;
-        self.scratch.iter_mut().for_each(|s| *s = (*s * vol).clamp(-1.0, 1.0));
+        self.scratch
+            .iter_mut()
+            .for_each(|s| *s = (*s * vol).clamp(-1.0, 1.0));
         // Bound latency: if the device consumes slower than the source produces, drop
         // this block instead of letting the delay grow.
         if self.prod.occupied_len() + self.scratch.len() > self.max_queue {
@@ -170,9 +174,17 @@ impl Interpolator {
         let per_phase = 16;
         let taps = lowpass(factor * per_phase, 0.45 / factor as f32);
         let phases = (0..factor)
-            .map(|p| (0..per_phase).map(|k| taps[p + k * factor] * factor as f32).collect())
+            .map(|p| {
+                (0..per_phase)
+                    .map(|k| taps[p + k * factor] * factor as f32)
+                    .collect()
+            })
             .collect();
-        Self { factor, phases, hist: vec![0.0; per_phase] }
+        Self {
+            factor,
+            phases,
+            hist: vec![0.0; per_phase],
+        }
     }
 
     fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
@@ -200,7 +212,11 @@ struct LinearResampler {
 
 impl LinearResampler {
     fn new(in_rate: u32, out_rate: u32) -> Self {
-        Self { step: in_rate as f64 / out_rate as f64, pos: 0.0, last: 0.0 }
+        Self {
+            step: in_rate as f64 / out_rate as f64,
+            pos: 0.0,
+            last: 0.0,
+        }
     }
 
     fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
@@ -208,7 +224,11 @@ impl LinearResampler {
         while self.pos < input.len() as f64 {
             let i = self.pos.floor() as isize;
             let frac = (self.pos - i as f64) as f32;
-            let a = if i < 1 { self.last } else { input[i as usize - 1] };
+            let a = if i < 1 {
+                self.last
+            } else {
+                input[i as usize - 1]
+            };
             let b = input[i.max(0) as usize];
             out.push(a + (b - a) * frac);
             self.pos += self.step;
@@ -240,7 +260,9 @@ mod tests {
     fn interpolator_keeps_tone_and_removes_images() {
         // 1 kHz tone at 8 kHz -> 48 kHz: tone kept at unity, image at 7 kHz removed.
         let mut it = Interpolator::new(6);
-        let input: Vec<f32> = (0..8000).map(|i| (2.0 * PI * 1000.0 * i as f32 / 8000.0).sin()).collect();
+        let input: Vec<f32> = (0..8000)
+            .map(|i| (2.0 * PI * 1000.0 * i as f32 / 8000.0).sin())
+            .collect();
         let mut out = Vec::new();
         it.process(&input, &mut out);
         assert_eq!(out.len(), 48_000);

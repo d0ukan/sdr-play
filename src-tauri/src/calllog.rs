@@ -10,14 +10,21 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 /// Log directory: `SDR_PLAY_LOG_DIR`, else `logs/` next to the project (kept off C:).
 pub fn log_dir() -> PathBuf {
     std::env::var("SDR_PLAY_LOG_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("logs"))
+        .unwrap_or_else(|_| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("logs")
+        })
 }
 
 /// One logged call, as sent to the UI.
@@ -84,7 +91,8 @@ pub struct CallLog {
 impl CallLog {
     pub fn open(path: &Path) -> Result<Self, String> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
         let conn = Connection::open(path).map_err(|e| format!("cannot open call log: {e}"))?;
         Self::init(conn)
@@ -124,10 +132,16 @@ impl CallLog {
             .unwrap_or_default();
         for (id, access) in old {
             if let Ok(v) = u64::from_str_radix(access.trim_start_matches("NAC ").trim(), 16) {
-                let _ = conn.execute("UPDATE calls SET access = ?1 WHERE id = ?2", params![format!("NAC #{v:03X} / {v}"), id]);
+                let _ = conn.execute(
+                    "UPDATE calls SET access = ?1 WHERE id = ?2",
+                    params![format!("NAC #{v:03X} / {v}"), id],
+                );
             }
         }
-        Ok(Self { conn: Mutex::new(conn), open: Mutex::new(HashMap::new()) })
+        Ok(Self {
+            conn: Mutex::new(conn),
+            open: Mutex::new(HashMap::new()),
+        })
     }
 
     /// Feeds the decoder's current call list; opens and closes rows as calls start and end.
@@ -136,7 +150,10 @@ impl CallLog {
         let conn = self.conn.lock().unwrap();
         let mut open = self.open.lock().unwrap();
         let mut seen = Vec::new();
-        for c in calls.iter().filter(|c| c.active && !(c.talkgroup.is_empty() && c.source.is_empty())) {
+        for c in calls
+            .iter()
+            .filter(|c| c.active && !(c.talkgroup.is_empty() && c.source.is_empty()))
+        {
             let key = (c.slot, c.protocol.clone());
             seen.push(key.clone());
             let changed = open.get(&key).is_some_and(|o| {
@@ -225,7 +242,11 @@ impl CallLog {
 
     pub fn query(&self, f: &Filter) -> Result<Vec<CallRow>, String> {
         let (sql, args) = where_clause(f);
-        let limit = if f.limit == 0 { 500 } else { f.limit.min(10_000) };
+        let limit = if f.limit == 0 {
+            500
+        } else {
+            f.limit.min(10_000)
+        };
         let now = now_ms();
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
@@ -242,7 +263,8 @@ impl CallLog {
                 let end: Option<i64> = r.get(2)?;
                 let live = open.values().find(|o| o.id == id);
                 let ber = r.get::<_, Option<f64>>(11)?.or_else(|| {
-                    live.filter(|o| o.ber_n > 0).map(|o| o.ber_sum / o.ber_n as f64)
+                    live.filter(|o| o.ber_n > 0)
+                        .map(|o| o.ber_sum / o.ber_n as f64)
                 });
                 Ok(CallRow {
                     id,
@@ -269,7 +291,10 @@ impl CallLog {
 
     /// Writes the filtered log as CSV (UTF-8 with BOM so Excel shows Turkish letters).
     pub fn export_csv(&self, f: &Filter, path: &Path) -> Result<usize, String> {
-        let rows = self.query(&Filter { limit: 10_000, ..f.clone() })?;
+        let rows = self.query(&Filter {
+            limit: 10_000,
+            ..f.clone()
+        })?;
         let mut out = String::from(
             "\u{feff}Zaman;İlk;Adet;Frekans (MHz);Protokol;TG;ID;Erişim;Slot;Süre (sn);BER %;Şifreli;Acil\r\n",
         );
@@ -286,7 +311,9 @@ impl CallLog {
                 csv(&r.access),
                 r.slot,
                 text_cell(&format!("{:.1}", r.duration_ms as f64 / 1000.0)),
-                r.ber_pct.map(|b| text_cell(&format!("{b:.1}"))).unwrap_or_default(),
+                r.ber_pct
+                    .map(|b| text_cell(&format!("{b:.1}")))
+                    .unwrap_or_default(),
                 if r.encrypted { "evet" } else { "" },
                 if r.emergency { "evet" } else { "" },
             ));
@@ -298,7 +325,10 @@ impl CallLog {
 
 fn close(conn: &Connection, o: &OpenCall, now: i64) {
     let ber = (o.ber_n > 0).then(|| o.ber_sum / o.ber_n as f64);
-    let _ = conn.execute("UPDATE calls SET end_ms = ?1, ber_pct = ?2 WHERE id = ?3", params![now.max(o.start), ber, o.id]);
+    let _ = conn.execute(
+        "UPDATE calls SET end_ms = ?1, ber_pct = ?2 WHERE id = ?3",
+        params![now.max(o.start), ber, o.id],
+    );
 }
 
 fn where_clause(f: &Filter) -> (String, Vec<rusqlite::types::Value>) {
@@ -325,7 +355,11 @@ fn where_clause(f: &Filter) -> (String, Vec<rusqlite::types::Value>) {
             args.push(Value::Text(pat.clone()));
         }
     }
-    let sql = if conds.is_empty() { String::new() } else { format!("WHERE {}", conds.join(" AND ")) };
+    let sql = if conds.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", conds.join(" AND "))
+    };
     (sql, args)
 }
 
@@ -378,7 +412,11 @@ fn csv(s: &str) -> String {
 fn local_time(ms: i64) -> String {
     Connection::open_in_memory()
         .and_then(|c| {
-            c.query_row("SELECT datetime(?1 / 1000, 'unixepoch', 'localtime')", [ms], |r| r.get::<_, String>(0))
+            c.query_row(
+                "SELECT datetime(?1 / 1000, 'unixepoch', 'localtime')",
+                [ms],
+                |r| r.get::<_, String>(0),
+            )
         })
         .unwrap_or_else(|_| ms.to_string())
 }
@@ -408,8 +446,14 @@ mod tests {
         log.on_calls(&[call(1, "1", "", true)], 433_500_000);
         // Source shows up later: same call, filled in.
         log.on_calls(&[call(1, "1", "2001", true)], 433_500_000);
-        log.on_quality(&QualityInfo { voice_ok_pct: None, ber_pct: Some(2.0) });
-        log.on_quality(&QualityInfo { voice_ok_pct: None, ber_pct: Some(4.0) });
+        log.on_quality(&QualityInfo {
+            voice_ok_pct: None,
+            ber_pct: Some(2.0),
+        });
+        log.on_quality(&QualityInfo {
+            voice_ok_pct: None,
+            ber_pct: Some(4.0),
+        });
         let live = log.query(&Filter::default()).unwrap();
         assert_eq!(live.len(), 1);
         assert!(live[0].active);
@@ -426,11 +470,26 @@ mod tests {
         assert_eq!(first.ber_pct, Some(3.0));
         assert!(!first.active);
 
-        let found = log.query(&Filter { text: "3105".into(), ..Default::default() }).unwrap();
+        let found = log
+            .query(&Filter {
+                text: "3105".into(),
+                ..Default::default()
+            })
+            .unwrap();
         assert_eq!(found.len(), 1);
-        let by_freq = log.query(&Filter { text: "433.5".into(), ..Default::default() }).unwrap();
+        let by_freq = log
+            .query(&Filter {
+                text: "433.5".into(),
+                ..Default::default()
+            })
+            .unwrap();
         assert_eq!(by_freq.len(), 2);
-        let p25 = log.query(&Filter { protocol: "P25".into(), ..Default::default() }).unwrap();
+        let p25 = log
+            .query(&Filter {
+                protocol: "P25".into(),
+                ..Default::default()
+            })
+            .unwrap();
         assert!(p25.is_empty());
     }
 
@@ -444,7 +503,12 @@ mod tests {
         log.on_calls(&[call(1, "1", "3105", true)], 433_500_000);
         log.close_all();
         assert_eq!(log.query(&Filter::default()).unwrap().len(), 4);
-        let g = log.query(&Filter { group: true, ..Default::default() }).unwrap();
+        let g = log
+            .query(&Filter {
+                group: true,
+                ..Default::default()
+            })
+            .unwrap();
         assert_eq!(g.len(), 2, "{g:?}");
         assert_eq!((g[0].source.as_str(), g[0].count), ("3105", 1));
         assert_eq!((g[1].source.as_str(), g[1].count), ("2001", 3));

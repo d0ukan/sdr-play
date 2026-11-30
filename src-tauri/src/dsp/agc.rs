@@ -51,7 +51,12 @@ impl AutoGain {
         gains.sort_unstable();
         let idx = gains.iter().rposition(|&g| g <= start_tenths).unwrap_or(0);
         let now = Instant::now();
-        Some(Self { gains, idx, last_change: now, quiet_since: now })
+        Some(Self {
+            gains,
+            idx,
+            last_change: now,
+            quiet_since: now,
+        })
     }
 
     pub fn gain(&self) -> i32 {
@@ -106,19 +111,26 @@ mod tests {
     use super::*;
 
     fn gains() -> Vec<i32> {
-        vec![0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496]
+        vec![
+            0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338,
+            364, 372, 386, 402, 421, 434, 439, 445, 480, 496,
+        ]
     }
 
     /// Constant-magnitude block with per-component amplitude `a` (of 127.5).
     fn block(a: f32) -> Vec<u8> {
-        (0..1000).map(|i| (127.5 + if i % 2 == 0 { a } else { -a }).round() as u8).collect()
+        (0..1000)
+            .map(|i| (127.5 + if i % 2 == 0 { a } else { -a }).round() as u8)
+            .collect()
     }
 
     #[test]
     fn backs_off_hard_on_clipping() {
         let mut a = AutoGain::new(gains(), 300).unwrap();
         assert_eq!(a.gain(), 297);
-        let clipped: Vec<u8> = (0..1000).map(|i| if i % 2 == 0 { 255 } else { 0 }).collect();
+        let clipped: Vec<u8> = (0..1000)
+            .map(|i| if i % 2 == 0 { 255 } else { 0 })
+            .collect();
         a.last_change -= DOWN_INTERVAL;
         assert_eq!(a.update(&clipped), Some(229)); // 3 steps down on heavy clipping
         assert_eq!(a.update(&clipped), None); // rate-limited

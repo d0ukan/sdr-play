@@ -3,7 +3,7 @@ import type { CallInfo, Mode, QualityInfo } from "../lib/ipc";
 import { frameBus } from "../lib/frameBus";
 import { formatMHz } from "../lib/format";
 import { modeInfo } from "../lib/modes";
-import type { Protocol } from "../lib/ipc";
+import { isAnalog, type Protocol } from "../lib/ipc";
 import { ProtocolChips } from "./ProtocolChips";
 
 const METER_MIN = -80;
@@ -118,7 +118,7 @@ export function SidePanel({
         <div className="now-freq">{formatMHz(vfoHz, 4)} <small>MHz</small></div>
         <div className="meter" title="Kanal sinyal seviyesi">
           <div className={level?.open ? "meter-fill open" : "meter-fill"} style={{ width: `${level ? pct(level.db) : 0}%` }} />
-          {squelch !== null && (!digital || protocols.includes("fm")) && (
+          {squelch !== null && (!digital || protocols.some(isAnalog)) && (
             <div className="meter-mark" style={{ left: `${pct(squelch)}%` }} title="Squelch eşiği" />
           )}
         </div>

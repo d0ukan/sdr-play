@@ -50,20 +50,30 @@ pub enum Undecoded {
 
 /// Width of the part of a channel within 10 dB of its strongest bin, Hz. A plain
 /// carrier is ~1 kHz; DMR/P25/NXDN fill several kHz.
-pub fn occupied_width(bins_db: &[f32], center_hz: u32, sample_rate: u32, freq_hz: u32, channel_bw_hz: f64) -> f64 {
+pub fn occupied_width(
+    bins_db: &[f32],
+    center_hz: u32,
+    sample_rate: u32,
+    freq_hz: u32,
+    channel_bw_hz: f64,
+) -> f64 {
     let n = bins_db.len();
     if n == 0 {
         return 0.0;
     }
     let bin_hz = sample_rate as f64 / n as f64;
     let low = center_hz as f64 - sample_rate as f64 / 2.0;
-    let a = (((freq_hz as f64 - channel_bw_hz / 2.0) - low) / bin_hz).ceil().max(0.0) as usize;
+    let a = (((freq_hz as f64 - channel_bw_hz / 2.0) - low) / bin_hz)
+        .ceil()
+        .max(0.0) as usize;
     let b = ((((freq_hz as f64 + channel_bw_hz / 2.0) - low) / bin_hz).floor() as usize).min(n - 1);
     let in_ch: Vec<f32> = (a..=b)
         .filter(|&i| (low + i as f64 * bin_hz - center_hz as f64).abs() >= DC_GUARD_HZ)
         .map(|i| bins_db[i])
         .collect();
-    let Some(peak) = in_ch.iter().cloned().reduce(f32::max) else { return 0.0 };
+    let Some(peak) = in_ch.iter().cloned().reduce(f32::max) else {
+        return 0.0;
+    };
     in_ch.iter().filter(|&&v| v >= peak - 10.0).count() as f64 * bin_hz
 }
 
@@ -115,7 +125,10 @@ pub fn detect(
     let mut hits: Vec<Hit> = levels
         .iter()
         .filter(|(f, l)| *l - floor >= cfg.threshold_db && !is_locked_out(*f))
-        .map(|&(f, l)| Hit { freq_hz: f, above_floor_db: l - floor })
+        .map(|&(f, l)| Hit {
+            freq_hz: f,
+            above_floor_db: l - floor,
+        })
         .collect();
     // A strong signal also lifts its neighbours: keep only local maxima.
     hits.retain(|h| {

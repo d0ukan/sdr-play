@@ -420,7 +420,7 @@ export default function App() {
         step={step}
         onTune={(hz) => tune(hz)}
         mode={mode}
-        showSquelch={mode !== "digital" || protocols.includes("fm")}
+        showSquelch={mode !== "digital" || protocols.some(ipc.isAnalog)}
         onMode={changeMode}
         volume={volume}
         onVolume={(v) => {

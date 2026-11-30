@@ -10,7 +10,8 @@ pub struct rtlsdr_dev {
 
 pub type rtlsdr_dev_t = *mut rtlsdr_dev;
 
-pub type rtlsdr_read_async_cb_t = Option<unsafe extern "C" fn(buf: *mut u8, len: u32, ctx: *mut c_void)>;
+pub type rtlsdr_read_async_cb_t =
+    Option<unsafe extern "C" fn(buf: *mut u8, len: u32, ctx: *mut c_void)>;
 
 #[link(name = "rtlsdr")]
 extern "C" {

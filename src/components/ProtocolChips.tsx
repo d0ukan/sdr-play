@@ -21,7 +21,7 @@ export function ProtocolChips({ value, onChange }: Props) {
             key={p.id}
             className={value.includes(p.id) ? "pchip on" : "pchip"}
             onClick={() => toggle(p.id)}
-            title={p.id === "fm" ? "Dijital çağrı yokken analog FM'i de dinle" : `${p.label} çöz`}
+            title={p.id === "fm" || p.id === "am" ? `Dijital çağrı yokken analog ${p.label} da dinle` : `${p.label} çöz`}
           >
             {p.label}
           </button>

@@ -1,4 +1,5 @@
-import { BANDS, CUSTOM_BAND, MAX_MHZ, MIN_MHZ } from "../lib/bands";
+import { useEffect, useState } from "react";
+import { BANDS, CUSTOM_BAND } from "../lib/bands";
 import { formatMHz } from "../lib/format";
 
 export type ScanState = "off" | "sweeping" | "holding";
@@ -34,27 +35,9 @@ export function ScanBar(p: Props) {
       </select>
       {p.bandId === CUSTOM_BAND && (
         <span className="range">
-          <input
-            type="number"
-            step={0.0125}
-            min={MIN_MHZ}
-            max={MAX_MHZ}
-            value={p.customStart}
-            disabled={active}
-            onChange={(e) => p.onCustom(Number(e.target.value), p.customEnd)}
-            title="Başlangıç (MHz)"
-          />
+          <MHzInput value={p.customStart} disabled={active} onCommit={(v) => p.onCustom(v, p.customEnd)} title="Başlangıç (MHz)" />
           –
-          <input
-            type="number"
-            step={0.0125}
-            min={MIN_MHZ}
-            max={MAX_MHZ}
-            value={p.customEnd}
-            disabled={active}
-            onChange={(e) => p.onCustom(p.customStart, Number(e.target.value))}
-            title="Bitiş (MHz)"
-          />
+          <MHzInput value={p.customEnd} disabled={active} onCommit={(v) => p.onCustom(p.customStart, v)} title="Bitiş (MHz)" />
           <span className="muted">MHz</span>
         </span>
       )}
@@ -97,5 +80,29 @@ export function ScanBar(p: Props) {
         </button>
       )}
     </div>
+  );
+}
+
+/** Free-typed MHz field: the text may be empty or partial while typing; the value
+ *  is taken on Enter or when the field loses focus (invalid text reverts). */
+function MHzInput(p: { value: number; disabled: boolean; onCommit: (v: number) => void; title: string }) {
+  const [text, setText] = useState(String(p.value));
+  useEffect(() => setText(String(p.value)), [p.value]);
+  const commit = () => {
+    const v = Number(text.replace(",", "."));
+    if (text.trim() !== "" && Number.isFinite(v) && v > 0) p.onCommit(v);
+    else setText(String(p.value));
+  };
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={text}
+      disabled={p.disabled}
+      title={p.title}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && (e.currentTarget as HTMLInputElement).blur()}
+    />
   );
 }

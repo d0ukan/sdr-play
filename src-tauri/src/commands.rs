@@ -1,12 +1,12 @@
 //! Tauri commands exposed to the UI.
 
+use crate::calllog::{self, CallLog, CallRow, Filter};
+use crate::decoder::ApiEvent;
 use crate::device::{self, DeviceInfo, RtlSdr};
 use crate::dsp::demod::Mode;
 use crate::engine::{Command, Engine, EngineConfig, ScanEvent};
 use crate::scanner::ScanConfig;
 use serde::{Deserialize, Serialize};
-use crate::calllog::{self, CallLog, CallRow, Filter};
-use crate::decoder::ApiEvent;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -23,7 +23,9 @@ impl AppState {
     fn log(&self) -> Result<Arc<CallLog>, String> {
         let mut g = self.log.lock().unwrap();
         if g.is_none() {
-            *g = Some(Arc::new(CallLog::open(&calllog::log_dir().join("calls.db"))?));
+            *g = Some(Arc::new(CallLog::open(
+                &calllog::log_dir().join("calls.db"),
+            )?));
         }
         Ok(g.as_ref().unwrap().clone())
     }
@@ -121,7 +123,11 @@ pub fn start(
         }),
     )?;
     *guard = Some(engine);
-    Ok(StartInfo { tuner, gains, sample_rate })
+    Ok(StartInfo {
+        tuner,
+        gains,
+        sample_rate,
+    })
 }
 
 #[tauri::command]
@@ -143,9 +149,15 @@ pub fn log_export(state: State<'_, AppState>, filter: Filter) -> Result<String, 
         .unwrap_or(0);
     let dir = calllog::log_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = std::fs::canonicalize(&dir).unwrap_or(dir).join(format!("cagrilar-{ts}.csv"));
+    let path = std::fs::canonicalize(&dir)
+        .unwrap_or(dir)
+        .join(format!("cagrilar-{ts}.csv"));
     state.log()?.export_csv(&filter, &path)?;
-    Ok(path.display().to_string().trim_start_matches(r"\\?\").to_string())
+    Ok(path
+        .display()
+        .to_string()
+        .trim_start_matches(r"\\?\")
+        .to_string())
 }
 
 /// Opens the log folder in the file manager.
@@ -163,25 +175,44 @@ pub fn open_recordings_dir() -> Result<(), String> {
 fn recordings_dir() -> std::path::PathBuf {
     std::env::var("SDR_PLAY_REC_DIR")
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("recordings"))
+        .unwrap_or_else(|_| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("recordings")
+        })
 }
 
 fn open_folder(dir: std::path::PathBuf) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
-    let shown = dir.display().to_string().trim_start_matches(r"\\?\").to_string();
+    let shown = dir
+        .display()
+        .to_string()
+        .trim_start_matches(r"\\?\")
+        .to_string();
     #[cfg(windows)]
     let opener = "explorer";
     #[cfg(target_os = "macos")]
     let opener = "open";
     #[cfg(all(unix, not(target_os = "macos")))]
     let opener = "xdg-open";
-    std::process::Command::new(opener).arg(shown).spawn().map(|_| ()).map_err(|e| e.to_string())
+    std::process::Command::new(opener)
+        .arg(shown)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub fn set_tuning(state: State<'_, AppState>, center_hz: u32, vfo_offset_hz: i32) -> Result<(), String> {
-    state.send(Command::SetTuning { center_hz, vfo_offset_hz })
+pub fn set_tuning(
+    state: State<'_, AppState>,
+    center_hz: u32,
+    vfo_offset_hz: i32,
+) -> Result<(), String> {
+    state.send(Command::SetTuning {
+        center_hz,
+        vfo_offset_hz,
+    })
 }
 
 #[tauri::command]
@@ -212,7 +243,11 @@ pub fn set_squelch(state: State<'_, AppState>, squelch_db: Option<f32>) -> Resul
 /// Starts a raw I/Q recording. The file name carries the tuning so it can be replayed:
 /// `<center_hz>_<vfo_offset_hz>_<unix_time>.iq` (u8 interleaved, sample rate 2.4 MS/s).
 #[tauri::command]
-pub fn start_recording(state: State<'_, AppState>, center_hz: u32, vfo_offset_hz: i32) -> Result<String, String> {
+pub fn start_recording(
+    state: State<'_, AppState>,
+    center_hz: u32,
+    vfo_offset_hz: i32,
+) -> Result<String, String> {
     let dir = recordings_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let ts = std::time::SystemTime::now()
@@ -220,9 +255,15 @@ pub fn start_recording(state: State<'_, AppState>, center_hz: u32, vfo_offset_hz
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let path = dir.join(format!("{center_hz}_{vfo_offset_hz}_{ts}.iq"));
-    let shown = std::fs::canonicalize(&dir).unwrap_or(dir).join(path.file_name().unwrap());
+    let shown = std::fs::canonicalize(&dir)
+        .unwrap_or(dir)
+        .join(path.file_name().unwrap());
     state.send(Command::StartRecording(path))?;
-    Ok(shown.display().to_string().trim_start_matches(r"\\?\").to_string())
+    Ok(shown
+        .display()
+        .to_string()
+        .trim_start_matches(r"\\?\")
+        .to_string())
 }
 
 #[tauri::command]
@@ -249,7 +290,10 @@ pub fn scan_skip(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn set_protocols(state: State<'_, AppState>, protocols: crate::decoder::Protocols) -> Result<(), String> {
+pub fn set_protocols(
+    state: State<'_, AppState>,
+    protocols: crate::decoder::Protocols,
+) -> Result<(), String> {
     state.send(Command::SetProtocols(protocols))
 }
 

@@ -15,7 +15,8 @@ pub fn lowpass(num_taps: usize, cutoff: f32) -> Vec<f32> {
             } else {
                 (2.0 * PI * cutoff * x).sin() / (PI * x)
             };
-            let w = 0.42 - 0.5 * (2.0 * PI * i as f32 / m).cos() + 0.08 * (4.0 * PI * i as f32 / m).cos();
+            let w = 0.42 - 0.5 * (2.0 * PI * i as f32 / m).cos()
+                + 0.08 * (4.0 * PI * i as f32 / m).cos();
             sinc * w
         })
         .collect();
@@ -77,7 +78,9 @@ mod tests {
     #[test]
     fn rejects_stopband() {
         let mut d = FirDecimator::<f32>::new(lowpass(101, 0.05), 1);
-        let tone: Vec<f32> = (0..4000).map(|i| (2.0 * PI * 0.3 * i as f32).sin()).collect();
+        let tone: Vec<f32> = (0..4000)
+            .map(|i| (2.0 * PI * 0.3 * i as f32).sin())
+            .collect();
         let mut out = Vec::new();
         d.process(&tone, &mut out);
         let peak = out[200..].iter().fold(0f32, |m, v| m.max(v.abs()));
