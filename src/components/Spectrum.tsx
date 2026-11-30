@@ -10,15 +10,17 @@ interface Props {
   onTune: (hz: number) => void;
   /** Mouse wheel: +1 / -1 step. */
   onStepTune: (dir: 1 | -1) => void;
+  /** Hide the VFO marker (while the scanner sweeps, it means nothing). */
+  hideVfo?: boolean;
 }
 
 const NICE_STEPS = [1e3, 2e3, 5e3, 10e3, 12.5e3, 25e3, 50e3, 100e3, 200e3, 250e3, 500e3, 1e6, 2e6, 5e6];
 
-export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune }: Props) {
+export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune, hideVfo = false }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hoverX = useRef<number | null>(null);
-  const range = useRef({ dbMin, dbMax, channelBw });
-  range.current = { dbMin, dbMax, channelBw };
+  const range = useRef({ dbMin, dbMax, channelBw, hideVfo });
+  range.current = { dbMin, dbMax, channelBw, hideVfo };
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -105,16 +107,18 @@ export function Spectrum({ dbMin, dbMax, channelBw, onTune, onStepTune }: Props)
       ctx.fill();
 
       // VFO: shaded channel band + line at the listening frequency.
-      const vx = (0.5 + f.vfoOffsetHz / sampleRate) * W;
-      const bw = Math.max(2 * dpr, (range.current.channelBw / sampleRate) * W);
-      ctx.fillStyle = "rgba(244, 63, 94, 0.15)";
-      ctx.fillRect(vx - bw / 2, 0, bw, H);
-      ctx.strokeStyle = "#f43f5e";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(Math.round(vx) + 0.5, 0);
-      ctx.lineTo(Math.round(vx) + 0.5, H);
-      ctx.stroke();
+      if (!range.current.hideVfo) {
+        const vx = (0.5 + f.vfoOffsetHz / sampleRate) * W;
+        const bw = Math.max(2 * dpr, (range.current.channelBw / sampleRate) * W);
+        ctx.fillStyle = "rgba(244, 63, 94, 0.15)";
+        ctx.fillRect(vx - bw / 2, 0, bw, H);
+        ctx.strokeStyle = "#f43f5e";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(vx) + 0.5, 0);
+        ctx.lineTo(Math.round(vx) + 0.5, H);
+        ctx.stroke();
+      }
 
       // Hover cursor
       if (hoverX.current !== null) {

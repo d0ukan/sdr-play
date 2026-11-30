@@ -315,6 +315,7 @@ fn run(
         None
     };
     let mut channel_db = -120.0f32;
+    let mut dc_block = dsp::DcBlocker::default();
 
     let mut recording: Option<std::io::BufWriter<std::fs::File>> = None;
     let mut scan: Option<Scanner> = None;
@@ -504,6 +505,7 @@ fn run(
             }
         }
         dsp::u8_iq_to_complex(&raw[..n], &mut iq);
+        dc_block.process(&mut iq);
         spectrum.process(&iq);
 
         // Scanner: while sweeping, blocks only feed the hop measurement (no audio).

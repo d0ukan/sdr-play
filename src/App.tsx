@@ -394,6 +394,7 @@ export default function App() {
             channelBw={modeInfo(mode).bandwidth}
             onTune={(hz) => tune(hz, true)}
             onStepTune={(d) => tune(vfoHz + d * step)}
+            hideVfo={scanState === "sweeping"}
           />
           <Waterfall dbMin={dbMin} dbMax={dbMax} onTune={(hz) => tune(hz, true)} />
         </div>
