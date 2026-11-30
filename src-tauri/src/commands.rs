@@ -2,7 +2,8 @@
 
 use crate::device::{self, DeviceInfo, RtlSdr};
 use crate::dsp::demod::Mode;
-use crate::engine::{Command, Engine, EngineConfig};
+use crate::engine::{Command, Engine, EngineConfig, ScanEvent};
+use crate::scanner::ScanConfig;
 use serde::{Deserialize, Serialize};
 use crate::decoder::ApiEvent;
 use std::sync::{Arc, Mutex};
@@ -70,6 +71,7 @@ pub fn start(
     let sample_rate = args.config.sample_rate;
 
     let calls_app = app.clone();
+    let scan_app = app.clone();
     let engine = Engine::start(
         dev,
         args.config,
@@ -84,6 +86,9 @@ pub fn start(
                 ApiEvent::Calls(calls) => calls_app.emit("decoder-calls", calls),
                 ApiEvent::Quality(q) => calls_app.emit("decoder-quality", q),
             };
+        }),
+        Box::new(move |ev: ScanEvent| {
+            let _ = scan_app.emit("scan-event", ev);
         }),
     )?;
     *guard = Some(engine);
@@ -146,6 +151,29 @@ pub fn start_recording(state: State<'_, AppState>, center_hz: u32, vfo_offset_hz
 #[tauri::command]
 pub fn stop_recording(state: State<'_, AppState>) -> Result<(), String> {
     state.send(Command::StopRecording)
+}
+
+#[tauri::command]
+pub fn start_scan(state: State<'_, AppState>, config: ScanConfig) -> Result<(), String> {
+    if config.end_hz <= config.start_hz || config.raster_hz == 0 {
+        return Err("invalid scan range".into());
+    }
+    state.send(Command::StartScan(config))
+}
+
+#[tauri::command]
+pub fn stop_scan(state: State<'_, AppState>) -> Result<(), String> {
+    state.send(Command::StopScan)
+}
+
+#[tauri::command]
+pub fn scan_skip(state: State<'_, AppState>) -> Result<(), String> {
+    state.send(Command::ScanSkip)
+}
+
+#[tauri::command]
+pub fn set_lockouts(state: State<'_, AppState>, freqs: Vec<u32>) -> Result<(), String> {
+    state.send(Command::SetLockouts(freqs))
 }
 
 #[tauri::command]

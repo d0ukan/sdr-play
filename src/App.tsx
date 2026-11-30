@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsPanel } from "./components/SettingsPanel";
-import { SidePanel, type HistoryEntry } from "./components/SidePanel";
+import { ScanBar, type ScanState } from "./components/ScanBar";
+import { SidePanel, type FoundEntry, type HistoryEntry } from "./components/SidePanel";
+import { bandById } from "./lib/bands";
 import { Spectrum } from "./components/Spectrum";
 import { TopBar } from "./components/TopBar";
 import { Waterfall } from "./components/Waterfall";
@@ -61,6 +63,11 @@ export default function App() {
   const seenCalls = useRef(new Set<string>());
   const vfoRef = useRef(0);
   const [recStart, setRecStart] = useState<number | null>(null);
+  // Scanner
+  const [scanState, setScanState] = useState<ScanState>("off");
+  const [scanFreq, setScanFreq] = useState(0);
+  const [sweepMs, setSweepMs] = useState<number | null>(null);
+  const [found, setFound] = useState<FoundEntry[]>([]);
   const [now, setNow] = useState(Date.now());
 
   // Persisted user settings
@@ -75,6 +82,9 @@ export default function App() {
   const [fftSize, setFftSizeState] = usePersistent("fftSize", 2048);
   const [dbMin, setDbMin] = usePersistent("dbMin", -60);
   const [dbMax, setDbMax] = usePersistent("dbMax", -10);
+  const [bandId, setBandId] = usePersistent("scanBand", "uhf");
+  const [lockouts, setLockoutsState] = usePersistent<number[]>("lockouts", []);
+  const [scanThreshold] = usePersistent("scanThresholdDb", 10);
 
   vfoRef.current = vfoHz;
 
@@ -119,9 +129,43 @@ export default function App() {
         }
       }
       seenCalls.current = active;
-      if (fresh.length) setHistory((h) => [...fresh, ...h].slice(0, 30));
+      if (fresh.length) {
+        setHistory((h) => [...fresh, ...h].slice(0, 30));
+        // Tag the found-list entry with the protocol decoded there.
+        const proto = fresh[0].protocol;
+        const hz = vfoRef.current;
+        setFound((list) => list.map((f) => (f.freqHz === hz ? { ...f, protocol: proto } : f)));
+      }
     });
     const unlistenQuality = ipc.onDecoderQuality(setQuality);
+    const unlistenScan = ipc.onScanEvent((ev) => {
+      if (ev.kind === "status") {
+        setScanState(ev.state);
+        setScanFreq(ev.freqHz);
+        if (ev.state === "holding") {
+          // Mirror the engine's tuning so the display and logs follow the scanner.
+          setVfoHz(ev.freqHz);
+          setCenterHz(ev.freqHz + 250_000);
+        }
+      } else if (ev.kind === "sweep") {
+        setSweepMs(ev.durationMs);
+      } else if (ev.kind === "hits") {
+        const now = Date.now();
+        setFound((list) => {
+          const next = [...list];
+          for (const h of ev.hits) {
+            const i = next.findIndex((f) => f.freqHz === h.freqHz);
+            if (i >= 0) {
+              const f = next[i];
+              next[i] = { ...f, count: f.count + 1, maxDb: Math.max(f.maxDb, h.levelDb), lastSeen: now };
+            } else {
+              next.push({ freqHz: h.freqHz, maxDb: h.levelDb, count: 1, lastSeen: now });
+            }
+          }
+          return next.sort((a, b) => b.lastSeen - a.lastSeen).slice(0, 100);
+        });
+      }
+    });
     const counter = frameBus.subscribe(() => frameCount.current++);
     const timer = setInterval(() => {
       setFps(frameCount.current);
@@ -132,6 +176,7 @@ export default function App() {
       unlisten.then((u) => u());
       unlistenCalls.then((u) => u());
       unlistenQuality.then((u) => u());
+      unlistenScan.then((u) => u());
       counter();
       clearInterval(timer);
     };
@@ -177,6 +222,7 @@ export default function App() {
     setCalls([]);
     setQuality(null);
     setRecStart(null);
+    setScanState("off");
   };
 
   /** Moves the listening frequency; recenters the hardware only when the VFO nears the band edge. */
@@ -218,6 +264,37 @@ export default function App() {
     } catch (e) {
       report(e);
     }
+  };
+
+  const startScan = async () => {
+    const band = bandById(bandId);
+    setSweepMs(null);
+    try {
+      await ipc.setLockouts(lockouts);
+      await ipc.startScan({
+        startHz: band.startHz,
+        endHz: band.endHz,
+        rasterHz: band.rasterHz,
+        thresholdDb: scanThreshold,
+        hangMs: 2000,
+      });
+    } catch (e) {
+      report(e);
+    }
+  };
+
+  const lockout = (hz: number) => {
+    const next = [...new Set([...lockouts, hz])];
+    setLockoutsState(next);
+    whenRunning(async () => {
+      await ipc.setLockouts(next);
+      if (scanState === "holding" && scanFreq === hz) await ipc.scanSkip();
+    });
+  };
+
+  const clearLockouts = () => {
+    setLockoutsState([]);
+    whenRunning(() => ipc.setLockouts([]));
   };
 
   const canStart = devices.length > 0;
@@ -309,9 +386,24 @@ export default function App() {
           calls={calls}
           quality={quality}
           history={history}
+          found={found.filter((f) => !lockouts.includes(f.freqHz))}
+          lockouts={lockouts}
+          onLockout={lockout}
+          onClearLockouts={clearLockouts}
           onTune={(hz) => tune(hz)}
         />
       </div>
+      <ScanBar
+        running={running}
+        bandId={bandId}
+        onBand={setBandId}
+        state={scanState}
+        freqHz={scanFreq}
+        sweepMs={sweepMs}
+        onStart={startScan}
+        onStop={() => ipc.stopScan().catch(report)}
+        onSkip={() => ipc.scanSkip().catch(report)}
+      />
       <div className="statusbar">
         <span className={running ? "dot on" : "dot"} />
         <span>{running ? "Çalışıyor" : "Durdu"}</span>

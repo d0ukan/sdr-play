@@ -8,7 +8,9 @@ use crate::device::RtlSdr;
 use crate::dsp::agc::AutoGain;
 use crate::dsp::demod::{Demodulator, Mode};
 use crate::dsp::{self, spectrum::SpectrumAnalyzer, Complex32};
-use serde::Deserialize;
+use crate::scanner::{self, ScanConfig};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
@@ -70,7 +72,85 @@ pub enum Command {
     /// Write raw u8 I/Q (as read from the device) to this file until stopped.
     StartRecording(std::path::PathBuf),
     StopRecording,
+    StartScan(ScanConfig),
+    StopScan,
+    /// Leave the held channel now and ignore it for a while.
+    ScanSkip,
+    /// Channels the scanner never stops on.
+    SetLockouts(Vec<u32>),
     Stop,
+}
+
+/// Scanner notifications for the UI.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ScanEvent {
+    /// `state`: "off" | "sweeping" | "holding". `freqHz`: hop center or held channel.
+    #[serde(rename_all = "camelCase")]
+    Status { state: &'static str, freq_hz: u32 },
+    /// Active channels seen in one hop.
+    #[serde(rename_all = "camelCase")]
+    Hits { hits: Vec<ScanHit> },
+    /// A full pass over the band finished.
+    #[serde(rename_all = "camelCase")]
+    Sweep { duration_ms: u32 },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanHit {
+    pub freq_hz: u32,
+    pub level_db: f32,
+}
+
+pub type ScanSink = Box<dyn FnMut(ScanEvent) + Send>;
+
+impl Scanner {
+    /// Moves to the next hop (wrapping and reporting a finished sweep) and returns
+    /// the center frequency to tune.
+    fn advance(&mut self, on_scan: &mut ScanSink) -> u32 {
+        self.idx += 1;
+        if self.idx >= self.hops.len() {
+            self.idx = 0;
+            on_scan(ScanEvent::Sweep { duration_ms: self.sweep_start.elapsed().as_millis() as u32 });
+            self.sweep_start = Instant::now();
+        }
+        self.phase = ScanPhase::Settle(SCAN_SETTLE_BLOCKS);
+        self.fft.reset();
+        let hop = self.hops[self.idx];
+        on_scan(ScanEvent::Status { state: "sweeping", freq_hz: hop });
+        hop
+    }
+}
+
+/// Blocks (~14 ms each) discarded after a retune while the tuner settles.
+const SCAN_SETTLE_BLOCKS: u32 = 2;
+/// Blocks averaged per hop measurement.
+const SCAN_MEASURE_BLOCKS: u32 = 3;
+const SCAN_FFT: usize = 8192;
+/// Channel width used for power measurement.
+const SCAN_CHANNEL_BW: f64 = 8_000.0;
+/// A skipped channel is ignored for this long.
+const SCAN_SKIP_FOR: Duration = Duration::from_secs(30);
+/// While holding, the channel counts as active down to threshold minus this.
+const SCAN_HOLD_HYSTERESIS_DB: f32 = 3.0;
+/// Hardware center sits this far above a held channel (keeps it off DC).
+const SCAN_HOLD_OFFSET: i64 = 250_000;
+
+enum ScanPhase {
+    Settle(u32),
+    Measure(u32),
+    Hold { freq: u32, quiet_since: Option<Instant>, measured: u32 },
+}
+
+struct Scanner {
+    cfg: ScanConfig,
+    hops: Vec<u32>,
+    idx: usize,
+    phase: ScanPhase,
+    fft: SpectrumAnalyzer,
+    sweep_start: Instant,
+    skip_until: HashMap<u32, Instant>,
 }
 
 /// One display frame: spectrum plus the current channel state.
@@ -128,6 +208,7 @@ impl Engine {
         on_frame: FrameSink,
         on_error: ErrorSink,
         on_event: EventSink,
+        on_scan: ScanSink,
     ) -> Result<Self, String> {
         dev.set_sample_rate(cfg.sample_rate)?;
         dev.set_center_freq(cfg.center_hz)?;
@@ -138,7 +219,7 @@ impl Engine {
         let (tx, rx) = mpsc::channel();
         let handle = std::thread::Builder::new()
             .name("sdr-reader".into())
-            .spawn(move || run(dev, cfg, rx, on_frame, on_error, on_event))
+            .spawn(move || run(dev, cfg, rx, on_frame, on_error, on_event, on_scan))
             .map_err(|e| e.to_string())?;
         Ok(Self { tx, handle: Some(handle) })
     }
@@ -168,6 +249,7 @@ fn run(
     mut on_frame: FrameSink,
     mut on_error: ErrorSink,
     on_event: EventSink,
+    mut on_scan: ScanSink,
 ) {
     // A dedicated USB thread keeps the device serviced; we consume whole blocks here.
     let stream = match dev.start_stream(32, READ_BYTES as u32, 256) {
@@ -215,6 +297,8 @@ fn run(
     let mut channel_db = -120.0f32;
 
     let mut recording: Option<std::io::BufWriter<std::fs::File>> = None;
+    let mut scan: Option<Scanner> = None;
+    let mut lockouts: HashSet<u32> = HashSet::new();
 
     // Digital mode: discriminator audio goes to dsd-neo, its decoded voice to the speaker.
     let mut decoder: Option<Decoder> = None;
@@ -262,6 +346,10 @@ fn run(
             let res = match cmd {
                 Command::Stop => return,
                 Command::SetTuning { center_hz, vfo_offset_hz } => {
+                    // Manual tuning takes over from the scanner.
+                    if scan.take().is_some() {
+                        on_scan(ScanEvent::Status { state: "off", freq_hz: 0 });
+                    }
                     vfo_offset = vfo_offset_hz;
                     demod.set_offset(vfo_offset as f64);
                     if center_hz != center {
@@ -314,6 +402,46 @@ fn run(
                     }
                     Ok(())
                 }
+                Command::StartScan(cfg) => {
+                    let hops = scanner::hop_centers(&cfg, sample_rate);
+                    let first = hops[0];
+                    scan = Some(Scanner {
+                        cfg,
+                        hops,
+                        idx: 0,
+                        phase: ScanPhase::Settle(SCAN_SETTLE_BLOCKS),
+                        fft: SpectrumAnalyzer::new(SCAN_FFT),
+                        sweep_start: Instant::now(),
+                        skip_until: HashMap::new(),
+                    });
+                    on_scan(ScanEvent::Status { state: "sweeping", freq_hz: first });
+                    dev.set_center_freq(first).map(|_| {
+                        center = dev.center_freq();
+                        spectrum.reset();
+                    })
+                }
+                Command::StopScan => {
+                    scan = None;
+                    on_scan(ScanEvent::Status { state: "off", freq_hz: 0 });
+                    Ok(())
+                }
+                Command::ScanSkip => {
+                    if let Some(sc) = scan.as_mut() {
+                        if let ScanPhase::Hold { freq, .. } = sc.phase {
+                            sc.skip_until.insert(freq, Instant::now() + SCAN_SKIP_FOR);
+                            let hop = sc.advance(&mut on_scan);
+                            if dev.set_center_freq(hop).is_ok() {
+                                center = dev.center_freq();
+                                spectrum.reset();
+                            }
+                        }
+                    }
+                    Ok(())
+                }
+                Command::SetLockouts(list) => {
+                    lockouts = list.into_iter().collect();
+                    Ok(())
+                }
             };
             if let Err(e) = res {
                 // Non-fatal: keep streaming with the previous setting.
@@ -351,6 +479,97 @@ fn run(
         }
         dsp::u8_iq_to_complex(&raw[..n], &mut iq);
         spectrum.process(&iq);
+
+        // Scanner: while sweeping, blocks only feed the hop measurement (no audio).
+        let mut listening = true;
+        if let Some(sc) = scan.as_mut() {
+            let now = Instant::now();
+            match sc.phase {
+                ScanPhase::Settle(k) => {
+                    listening = false;
+                    sc.phase = if k > 1 { ScanPhase::Settle(k - 1) } else { ScanPhase::Measure(0) };
+                }
+                ScanPhase::Measure(m) => {
+                    listening = false;
+                    sc.fft.process(&iq);
+                    if m + 1 < SCAN_MEASURE_BLOCKS {
+                        sc.phase = ScanPhase::Measure(m + 1);
+                    } else if let Some(bins) = sc.fft.take_db() {
+                        sc.skip_until.retain(|_, t| *t > now);
+                        let skip = &sc.skip_until;
+                        let (_, hits) = scanner::detect(&bins, center, sample_rate, &sc.cfg, SCAN_CHANNEL_BW, |f| {
+                            lockouts.contains(&f) || skip.contains_key(&f)
+                        });
+                        if !hits.is_empty() {
+                            on_scan(ScanEvent::Hits {
+                                hits: hits.iter().map(|h| ScanHit { freq_hz: h.freq_hz, level_db: h.above_floor_db }).collect(),
+                            });
+                        }
+                        let target = if let Some(h) = hits.first() {
+                            // Hold the strongest channel, tuned off DC.
+                            let c = (h.freq_hz as i64 + SCAN_HOLD_OFFSET) as u32;
+                            sc.phase = ScanPhase::Hold { freq: h.freq_hz, quiet_since: None, measured: 0 };
+                            on_scan(ScanEvent::Status { state: "holding", freq_hz: h.freq_hz });
+                            Some((c, h.freq_hz))
+                        } else {
+                            let hop = sc.advance(&mut on_scan);
+                            Some((hop, 0))
+                        };
+                        if let Some((c, held)) = target {
+                            if dev.set_center_freq(c).is_ok() {
+                                center = dev.center_freq();
+                                spectrum.reset();
+                                if held != 0 {
+                                    vfo_offset = held as i32 - center as i32;
+                                    demod.set_offset(vfo_offset as f64);
+                                }
+                            }
+                        }
+                    }
+                }
+                ScanPhase::Hold { freq, quiet_since, measured } => {
+                    sc.fft.process(&iq);
+                    let mut next = ScanPhase::Hold { freq, quiet_since, measured: measured + 1 };
+                    if measured + 1 >= SCAN_MEASURE_BLOCKS {
+                        if let Some(bins) = sc.fft.take_db() {
+                            let level = scanner::level_above_floor(&bins, center, sample_rate, &sc.cfg, SCAN_CHANNEL_BW, freq);
+                            let active = level.is_some_and(|l| l >= sc.cfg.threshold_db - SCAN_HOLD_HYSTERESIS_DB);
+                            let quiet = if active { None } else { Some(quiet_since.unwrap_or(now)) };
+                            next = ScanPhase::Hold { freq, quiet_since: quiet, measured: 0 };
+                            if quiet.is_some_and(|q| now - q >= Duration::from_millis(sc.cfg.hang_ms as u64)) {
+                                let hop = sc.advance(&mut on_scan);
+                                if dev.set_center_freq(hop).is_ok() {
+                                    center = dev.center_freq();
+                                    spectrum.reset();
+                                }
+                                next = ScanPhase::Settle(SCAN_SETTLE_BLOCKS);
+                            }
+                        }
+                    }
+                    sc.phase = next;
+                }
+            }
+        }
+
+        if !listening {
+            // Keep the display alive while sweeping; skip demod, decoder and audio.
+            if last_frame.elapsed() >= frame_interval {
+                if let Some(bins_db) = spectrum.take_db() {
+                    on_frame(Frame {
+                        center_hz: center,
+                        sample_rate,
+                        vfo_offset_hz: vfo_offset,
+                        channel_db: -120.0,
+                        squelch_open: false,
+                        gain_tenths,
+                        auto_gain: auto_gain.is_some(),
+                        bins_db,
+                    });
+                    last_frame = Instant::now();
+                }
+            }
+            continue;
+        }
 
         let (p, open) = demod.process(&iq, &mut audio_buf);
         // Smooth the meter a little so it is readable.

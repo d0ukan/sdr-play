@@ -1,0 +1,219 @@
+//! Band scanner: hop planning and channel detection.
+//!
+//! The RTL-SDR sees `sample_rate` of spectrum at once, so instead of stepping
+//! channel by channel the scanner hops the tuner across the band in wide steps and
+//! reads every channel of each hop from one averaged FFT. A 70 MHz band takes ~37
+//! hops; at ~70 ms per hop that is a full sweep in about 2.5 s.
+
+use serde::Deserialize;
+
+/// Fraction of the sample rate on each side of the hop center that is trusted
+/// (the edges are attenuated by the anti-alias filter).
+const USABLE_HALF: f64 = 0.40;
+/// Bins this close to the hop center (Hz) are ignored: the DC spike.
+const DC_GUARD_HZ: f64 = 3_000.0;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanConfig {
+    pub start_hz: u32,
+    pub end_hz: u32,
+    /// Channel raster, e.g. 12_500.
+    pub raster_hz: u32,
+    /// Detection threshold above the hop's noise floor, dB.
+    pub threshold_db: f32,
+    /// How long a held channel may stay quiet before scanning resumes, ms.
+    pub hang_ms: u32,
+}
+
+/// Hop center frequencies covering `[start, end]`. Centers sit half a raster off the
+/// channel grid so the DC spike always falls between two channels.
+pub fn hop_centers(cfg: &ScanConfig, sample_rate: u32) -> Vec<u32> {
+    let span = 2.0 * USABLE_HALF * sample_rate as f64;
+    let raster = cfg.raster_hz.max(1) as f64;
+    // Hop spacing is a whole number of channels so the grid offset stays constant.
+    let step = (span / raster).floor().max(1.0) * raster;
+    let start = cfg.start_hz as f64;
+    let end = (cfg.end_hz as f64).max(start);
+    let mut centers = Vec::new();
+    // First center: a whole number of channels above the start, plus half a channel.
+    let mut c = start + ((step / 2.0) / raster).floor() * raster + raster / 2.0;
+    loop {
+        centers.push(c.round() as u32);
+        if c + step / 2.0 >= end {
+            break;
+        }
+        c += step;
+    }
+    centers
+}
+
+/// One active channel found in a hop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hit {
+    pub freq_hz: u32,
+    /// Level above the hop's noise floor, dB.
+    pub above_floor_db: f32,
+}
+
+/// Finds channels above the threshold in one averaged, DC-centred spectrum
+/// (`bins_db[0]` = lowest frequency). Returns (noise floor dBFS, hits).
+pub fn detect(
+    bins_db: &[f32],
+    center_hz: u32,
+    sample_rate: u32,
+    cfg: &ScanConfig,
+    channel_bw_hz: f64,
+    is_locked_out: impl Fn(u32) -> bool,
+) -> (f32, Vec<Hit>) {
+    let (floor, levels) = channel_levels(bins_db, center_hz, sample_rate, cfg, channel_bw_hz);
+    if levels.is_empty() {
+        return (f32::NAN, Vec::new());
+    }
+    let raster = cfg.raster_hz.max(1) as f64;
+    let mut hits: Vec<Hit> = levels
+        .iter()
+        .filter(|(f, l)| *l - floor >= cfg.threshold_db && !is_locked_out(*f))
+        .map(|&(f, l)| Hit { freq_hz: f, above_floor_db: l - floor })
+        .collect();
+    // A strong signal also lifts its neighbours: keep only local maxima.
+    hits.retain(|h| {
+        !levels.iter().any(|&(f, l)| {
+            (f as i64 - h.freq_hz as i64).unsigned_abs() as f64 <= raster * 1.01
+                && f != h.freq_hz
+                && l - floor > h.above_floor_db
+        })
+    });
+    hits.sort_by(|a, b| b.above_floor_db.partial_cmp(&a.above_floor_db).unwrap());
+    (floor, hits)
+}
+
+/// Level of one channel above the hop's noise floor, dB (`None` if outside the hop).
+pub fn level_above_floor(
+    bins_db: &[f32],
+    center_hz: u32,
+    sample_rate: u32,
+    cfg: &ScanConfig,
+    channel_bw_hz: f64,
+    freq_hz: u32,
+) -> Option<f32> {
+    let (floor, levels) = channel_levels(bins_db, center_hz, sample_rate, cfg, channel_bw_hz);
+    let raster = cfg.raster_hz.max(1) as i64;
+    levels
+        .iter()
+        .filter(|(f, _)| (*f as i64 - freq_hz as i64).abs() * 2 < raster)
+        .map(|(_, l)| l - floor)
+        .next()
+}
+
+/// Power of every raster channel inside the band and the hop's usable span, plus the
+/// noise floor (median channel power). Levels are dBFS.
+fn channel_levels(
+    bins_db: &[f32],
+    center_hz: u32,
+    sample_rate: u32,
+    cfg: &ScanConfig,
+    channel_bw_hz: f64,
+) -> (f32, Vec<(u32, f32)>) {
+    let n = bins_db.len();
+    if n == 0 {
+        return (f32::NAN, Vec::new());
+    }
+    let bin_hz = sample_rate as f64 / n as f64;
+    let lo_edge = center_hz as f64 - USABLE_HALF * sample_rate as f64;
+    let hi_edge = center_hz as f64 + USABLE_HALF * sample_rate as f64;
+    let raster = cfg.raster_hz.max(1) as f64;
+
+    // Channel grid inside both the band and this hop's usable span.
+    let first = ((lo_edge.max(cfg.start_hz as f64) - cfg.start_hz as f64) / raster).ceil();
+    let mut levels: Vec<(u32, f32)> = Vec::new();
+    let mut k = first;
+    loop {
+        let f = cfg.start_hz as f64 + k * raster;
+        if f > hi_edge || f > cfg.end_hz as f64 {
+            break;
+        }
+        // Mean linear power of the bins within the channel, skipping DC.
+        let (mut sum, mut cnt) = (0f64, 0usize);
+        let a = ((f - channel_bw_hz / 2.0 - lo_edge) / bin_hz) as isize;
+        let b = ((f + channel_bw_hz / 2.0 - lo_edge) / bin_hz) as isize;
+        let base = ((lo_edge - (center_hz as f64 - sample_rate as f64 / 2.0)) / bin_hz) as isize;
+        for i in a..=b {
+            let idx = base + i;
+            if idx < 0 || idx as usize >= n {
+                continue;
+            }
+            let bin_f = center_hz as f64 - sample_rate as f64 / 2.0 + idx as f64 * bin_hz;
+            if (bin_f - center_hz as f64).abs() < DC_GUARD_HZ {
+                continue;
+            }
+            sum += 10f64.powf(bins_db[idx as usize] as f64 / 10.0);
+            cnt += 1;
+        }
+        if cnt > 0 {
+            levels.push((f.round() as u32, (10.0 * (sum / cnt as f64).log10()) as f32));
+        }
+        k += 1.0;
+    }
+    if levels.is_empty() {
+        return (f32::NAN, Vec::new());
+    }
+    let mut sorted: Vec<f32> = levels.iter().map(|l| l.1).collect();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let floor = sorted[sorted.len() / 2];
+    (floor, levels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> ScanConfig {
+        ScanConfig { start_hz: 430_000_000, end_hz: 440_000_000, raster_hz: 12_500, threshold_db: 10.0, hang_ms: 2000 }
+    }
+
+    #[test]
+    fn hops_cover_band_without_channels_on_dc() {
+        let c = cfg();
+        let hops = hop_centers(&c, 2_400_000);
+        assert_eq!(hops.len(), 6, "{hops:?}");
+        // Every channel lies inside some hop's usable span and off its DC.
+        let half = (USABLE_HALF * 2_400_000.0) as i64;
+        let mut f = c.start_hz;
+        while f <= c.end_hz {
+            assert!(
+                hops.iter().any(|&h| {
+                    let d = f as i64 - h as i64;
+                    d.abs() <= half && d.abs() as f64 >= DC_GUARD_HZ
+                }),
+                "channel {f} not covered"
+            );
+            f += c.raster_hz;
+        }
+    }
+
+    #[test]
+    fn detects_carrier_and_ignores_neighbours() {
+        let c = cfg();
+        let rate = 2_400_000;
+        let center = 433_306_250;
+        let n = 8192;
+        let bin_hz = rate as f64 / n as f64;
+        let mut bins = vec![-80.0f32; n];
+        // Signal at 433.500 MHz, ~8 kHz wide, 40 dB over the floor.
+        for (i, b) in bins.iter_mut().enumerate() {
+            let f = center as f64 - rate as f64 / 2.0 + i as f64 * bin_hz;
+            if (f - 433_500_000.0).abs() < 4_000.0 {
+                *b = -40.0;
+            }
+        }
+        let (floor, hits) = detect(&bins, center, rate, &c, 8_000.0, |_| false);
+        assert!((floor + 80.0).abs() < 0.5, "floor {floor}");
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].freq_hz, 433_500_000);
+        assert!(hits[0].above_floor_db > 35.0);
+
+        let (_, hits) = detect(&bins, center, rate, &c, 8_000.0, |f| f == 433_500_000);
+        assert!(hits.is_empty(), "locked out: {hits:?}");
+    }
+}

@@ -12,6 +12,23 @@ export interface HistoryEntry extends CallInfo {
   freqHz: number;
 }
 
+/** A frequency the scanner found active. */
+export interface FoundEntry {
+  freqHz: number;
+  maxDb: number;
+  count: number;
+  lastSeen: number;
+  /** Set when a digital call was decoded there. */
+  protocol?: string;
+}
+
+function ago(ms: number): string {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return `${s} sn`;
+  if (s < 3600) return `${Math.floor(s / 60)} dk`;
+  return `${Math.floor(s / 3600)} sa`;
+}
+
 interface Props {
   running: boolean;
   vfoHz: number;
@@ -20,6 +37,10 @@ interface Props {
   calls: CallInfo[];
   quality: QualityInfo | null;
   history: HistoryEntry[];
+  found: FoundEntry[];
+  lockouts: number[];
+  onLockout: (hz: number) => void;
+  onClearLockouts: () => void;
   onTune: (hz: number) => void;
 }
 
@@ -48,7 +69,20 @@ function QualityLine({ q }: { q: QualityInfo }) {
   );
 }
 
-export function SidePanel({ running, vfoHz, mode, squelch, calls, quality, history, onTune }: Props) {
+export function SidePanel({
+  running,
+  vfoHz,
+  mode,
+  squelch,
+  calls,
+  quality,
+  history,
+  found,
+  lockouts,
+  onLockout,
+  onClearLockouts,
+  onTune,
+}: Props) {
   // Sample the frame bus at ~8 Hz; enough for a readable meter without re-rendering at 25 fps.
   const [level, setLevel] = useState<{ db: number; open: boolean } | null>(null);
   useEffect(() => {
@@ -122,8 +156,30 @@ export function SidePanel({ running, vfoHz, mode, squelch, calls, quality, histo
       )}
 
       <section className="found">
-        <div className="section-title">Bulunanlar</div>
-        <p className="hint">Tarama yapınca aktif frekanslar burada listelenir.</p>
+        <div className="section-title">
+          Bulunanlar
+          {lockouts.length > 0 && (
+            <button className="link" onClick={onClearLockouts} title="Kilitli frekansları tekrar taramaya kat">
+              kilitli: {lockouts.length} · temizle
+            </button>
+          )}
+        </div>
+        {found.length === 0 && <p className="hint">Tarama yapınca aktif frekanslar burada listelenir.</p>}
+        <div className="list">
+          {found.map((f) => (
+            <div key={f.freqHz} className={f.freqHz === vfoHz ? "found-row current" : "found-row"}>
+              <button className="found-main" onClick={() => onTune(f.freqHz)} title="Bu frekansa git (taramayı durdurur)">
+                <span className="mono">{formatMHz(f.freqHz, 4)}</span>
+                <span className="proto">{f.protocol ? protoName(f.protocol) : ""}</span>
+                <span className="muted">+{f.maxDb.toFixed(0)} dB · {f.count}×</span>
+                <span className="muted">{ago(f.lastSeen)}</span>
+              </button>
+              <button className="icon lock" onClick={() => onLockout(f.freqHz)} title="Kilitle: tarama bu frekansta durmasın">
+                ⊘
+              </button>
+            </div>
+          ))}
+        </div>
       </section>
     </aside>
   );

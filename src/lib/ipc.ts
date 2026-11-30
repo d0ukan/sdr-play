@@ -107,6 +107,26 @@ export interface EngineMessage {
   fatal: boolean;
 }
 
+export interface ScanConfig {
+  startHz: number;
+  endHz: number;
+  rasterHz: number;
+  thresholdDb: number;
+  hangMs: number;
+}
+
+export type ScanEvent =
+  | { kind: "status"; state: "off" | "sweeping" | "holding"; freqHz: number }
+  | { kind: "hits"; hits: { freqHz: number; levelDb: number }[] }
+  | { kind: "sweep"; durationMs: number };
+
+export const startScan = (config: ScanConfig) => invoke<void>("start_scan", { config });
+export const stopScan = () => invoke<void>("stop_scan");
+export const scanSkip = () => invoke<void>("scan_skip");
+export const setLockouts = (freqs: number[]) => invoke<void>("set_lockouts", { freqs });
+export const onScanEvent = (cb: (e: ScanEvent) => void): Promise<UnlistenFn> =>
+  listen<ScanEvent>("scan-event", (e) => cb(e.payload));
+
 /** Live decode quality; fields are null when not measured for the current protocol. */
 export interface QualityInfo {
   /** Share of voice frames that passed FEC, percent. */

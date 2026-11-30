@@ -39,6 +39,7 @@ fn main() -> Result<(), String> {
                 println!("calls: {calls:?}");
             }
         }),
+        Box::new(|_| {}),
     )?;
     std::thread::sleep(Duration::from_secs(secs));
     drop(engine);

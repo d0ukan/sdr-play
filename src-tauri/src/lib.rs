@@ -3,6 +3,7 @@ pub mod decoder;
 pub mod device;
 pub mod dsp;
 pub mod engine;
+pub mod scanner;
 
 mod commands;
 
@@ -20,6 +21,10 @@ pub fn run() {
             commands::set_mode,
             commands::set_squelch,
             commands::set_volume,
+            commands::start_scan,
+            commands::stop_scan,
+            commands::scan_skip,
+            commands::set_lockouts,
             commands::start_recording,
             commands::stop_recording,
         ])
