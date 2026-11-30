@@ -21,8 +21,6 @@ interface Props {
   dbMax: number;
   onDbRange: (min: number, max: number) => void;
   onAutoLevel: () => void;
-  scanThreshold: number;
-  onScanThreshold: (db: number) => void;
   undecoded: Undecoded;
   onUndecoded: (u: Undecoded) => void;
   skipCarriers: boolean;
@@ -78,16 +76,6 @@ export function SettingsPanel(p: Props) {
       </Row>
 
       <div className="settings-head">Tarama <small>(sonraki taramada geçerli)</small></div>
-      <Row label="Hassasiyet">
-        <input
-          type="number"
-          min={4}
-          max={30}
-          value={p.scanThreshold}
-          onChange={(e) => p.onScanThreshold(Math.min(30, Math.max(4, Number(e.target.value) || 10)))}
-        />
-        <small>dB gürültü üstü (düşük = daha çok sinyal)</small>
-      </Row>
       <Row label="Çözülemeyen sinyal">
         <select value={p.undecoded} onChange={(e) => p.onUndecoded(e.target.value as Undecoded)}>
           <option value="skip">5 dk atla</option>

@@ -130,6 +130,7 @@ export type ScanEvent =
 export const startScan = (config: ScanConfig) => invoke<void>("start_scan", { config });
 export const stopScan = () => invoke<void>("stop_scan");
 export const scanSkip = () => invoke<void>("scan_skip");
+export const setScanThreshold = (db: number) => invoke<void>("set_scan_threshold", { db });
 export const setLockouts = (freqs: number[]) => invoke<void>("set_lockouts", { freqs });
 export const onScanEvent = (cb: (e: ScanEvent) => void): Promise<UnlistenFn> =>
   listen<ScanEvent>("scan-event", (e) => cb(e.payload));

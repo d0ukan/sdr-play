@@ -16,6 +16,8 @@ interface Props {
   onStart: () => void;
   onStop: () => void;
   onSkip: () => void;
+  threshold: number;
+  onThreshold: (db: number) => void;
 }
 
 /** Bottom bar: pick a band, start/stop scanning, see what the scanner is doing. */
@@ -63,6 +65,18 @@ export function ScanBar(p: Props) {
           ▶ Taramayı başlat
         </button>
       )}
+      <label className="scan-thr" title="Taramanın duracağı en düşük sinyal (gürültünün kaç dB üstü). Çöplere takılıyorsa artır.">
+        Eşik
+        <input
+          type="range"
+          min={4}
+          max={30}
+          step={1}
+          value={p.threshold}
+          onChange={(e) => p.onThreshold(Number(e.target.value))}
+        />
+        <em>+{p.threshold} dB</em>
+      </label>
       <span className="scan-status">
         {p.state === "off" && "Sinyal bulunca durur, dinler, bitince devam eder"}
         {p.state === "sweeping" && (

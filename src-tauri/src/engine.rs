@@ -76,6 +76,8 @@ pub enum Command {
     StopScan,
     /// Leave the held channel now and ignore it for a while.
     ScanSkip,
+    /// Live change of the scan threshold (dB above the noise floor).
+    SetScanThreshold(f32),
     /// Channels the scanner never stops on.
     SetLockouts(Vec<u32>),
     Stop,
@@ -441,6 +443,12 @@ fn run(
                 Command::StopScan => {
                     scan = None;
                     on_scan(ScanEvent::Status { state: "off", freq_hz: 0 });
+                    Ok(())
+                }
+                Command::SetScanThreshold(db) => {
+                    if let Some(sc) = scan.as_mut() {
+                        sc.cfg.threshold_db = db;
+                    }
                     Ok(())
                 }
                 Command::ScanSkip => {

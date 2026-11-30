@@ -172,6 +172,11 @@ pub fn scan_skip(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn set_scan_threshold(state: State<'_, AppState>, db: f32) -> Result<(), String> {
+    state.send(Command::SetScanThreshold(db.clamp(3.0, 40.0)))
+}
+
+#[tauri::command]
 pub fn set_lockouts(state: State<'_, AppState>, freqs: Vec<u32>) -> Result<(), String> {
     state.send(Command::SetLockouts(freqs))
 }

@@ -196,6 +196,9 @@ button:disabled { opacity: 0.5; cursor: default; }
   border-top: 1px solid var(--border);
 }
 .scan-icon { color: var(--accent); font-size: 18px; }
+.scan-thr { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.scan-thr input[type="range"] { width: 100px; padding: 0; accent-color: var(--accent); }
+.scan-thr em { font-style: normal; font-size: 12px; min-width: 44px; color: var(--faint); }
 .scan-status { color: var(--muted); font-size: 12px; flex: 1; }
 .scan-status .hold { color: var(--accent); font-size: 14px; }
 .mono { font-family: ui-monospace, Consolas, monospace; }

@@ -366,8 +366,6 @@ export default function App() {
             setFftSizeState(n);
             whenRunning(() => ipc.setFftSize(n));
           }}
-          scanThreshold={scanThreshold}
-          onScanThreshold={setScanThreshold}
           undecoded={undecoded}
           onUndecoded={setUndecoded}
           skipCarriers={skipCarriers}
@@ -418,6 +416,11 @@ export default function App() {
         running={running}
         bandId={bandId}
         onBand={setBandId}
+        threshold={scanThreshold}
+        onThreshold={(db) => {
+          setScanThreshold(db);
+          if (scanState !== "off") whenRunning(() => ipc.setScanThreshold(db));
+        }}
         customStart={customRange.start}
         customEnd={customRange.end}
         onCustom={(start, end) => setCustomRange({ start, end })}
