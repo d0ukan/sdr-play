@@ -171,6 +171,10 @@ export interface CallRow {
   emergency: boolean;
   berPct: number | null;
   active: boolean;
+  /** Transmissions merged into this row. */
+  count: number;
+  /** Start of the newest merged transmission. */
+  lastMs: number;
 }
 
 export interface LogFilter {
@@ -179,6 +183,8 @@ export interface LogFilter {
   protocol?: string;
   text?: string;
   limit?: number;
+  /** Merge back-to-back transmissions of the same talker. */
+  group?: boolean;
 }
 
 export const logQuery = (filter: LogFilter) => invoke<CallRow[]>("log_query", { filter });

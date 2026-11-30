@@ -41,6 +41,10 @@ pub struct CallRow {
     pub ber_pct: Option<f64>,
     /// Call still on air.
     pub active: bool,
+    /// Transmissions merged into this row (see [`Filter::group`]).
+    pub count: u32,
+    /// Start of the newest merged transmission, unix ms.
+    pub last_ms: i64,
 }
 
 #[derive(Debug, Default, Clone, Deserialize)]
@@ -54,7 +58,12 @@ pub struct Filter {
     /// Free text matched against talkgroup, source and frequency (MHz).
     pub text: String,
     pub limit: u32,
+    /// Merge back-to-back transmissions of the same talker, frequency and access code.
+    pub group: bool,
 }
+
+/// Transmissions further apart than this are not merged.
+const GROUP_GAP_MS: i64 = 15 * 60 * 1000;
 
 struct OpenCall {
     id: i64,
@@ -108,6 +117,16 @@ impl CallLog {
              UPDATE calls SET end_ms = start_ms WHERE end_ms IS NULL;",
         )
         .map_err(|e| format!("call log setup failed: {e}"))?;
+        // Older rows stored the NAC as bare hex ("NAC 126"): rewrite as "NAC #126 / 294".
+        let old: Vec<(i64, String)> = conn
+            .prepare("SELECT id, access FROM calls WHERE access LIKE 'NAC %' AND access NOT LIKE 'NAC #%'")
+            .and_then(|mut st| st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+            .unwrap_or_default();
+        for (id, access) in old {
+            if let Ok(v) = u64::from_str_radix(access.trim_start_matches("NAC ").trim(), 16) {
+                let _ = conn.execute("UPDATE calls SET access = ?1 WHERE id = ?2", params![format!("NAC #{v:03X} / {v}"), id]);
+            }
+        }
         Ok(Self { conn: Mutex::new(conn), open: Mutex::new(HashMap::new()) })
     }
 
@@ -239,28 +258,35 @@ impl CallLog {
                     emergency: r.get(10)?,
                     ber_pct: ber,
                     active: end.is_none(),
+                    count: 1,
+                    last_ms: start,
                 })
             })
             .map_err(|e| e.to_string())?;
-        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+        let rows: Vec<CallRow> = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+        Ok(if f.group { group(rows) } else { rows })
     }
 
     /// Writes the filtered log as CSV (UTF-8 with BOM so Excel shows Turkish letters).
     pub fn export_csv(&self, f: &Filter, path: &Path) -> Result<usize, String> {
         let rows = self.query(&Filter { limit: 10_000, ..f.clone() })?;
-        let mut out = String::from("\u{feff}Zaman;Frekans (MHz);Protokol;TG;ID;Erişim;Slot;Süre (sn);BER %;Şifreli;Acil\r\n");
+        let mut out = String::from(
+            "\u{feff}Zaman;İlk;Adet;Frekans (MHz);Protokol;TG;ID;Erişim;Slot;Süre (sn);BER %;Şifreli;Acil\r\n",
+        );
         for r in &rows {
             out.push_str(&format!(
-                "{};{:.5};{};{};{};{};{};{:.1};{};{};{}\r\n",
+                "{};{};{};{};{};{};{};{};{};{};{};{};{}\r\n",
+                local_time(r.last_ms),
                 local_time(r.start_ms),
-                r.freq_hz as f64 / 1e6,
+                r.count,
+                text_cell(&format!("{:.5}", r.freq_hz as f64 / 1e6)),
                 csv(&r.protocol),
                 csv(&r.talkgroup),
                 csv(&r.source),
                 csv(&r.access),
                 r.slot,
-                r.duration_ms as f64 / 1000.0,
-                r.ber_pct.map(|b| format!("{b:.1}")).unwrap_or_default(),
+                text_cell(&format!("{:.1}", r.duration_ms as f64 / 1000.0)),
+                r.ber_pct.map(|b| text_cell(&format!("{b:.1}"))).unwrap_or_default(),
                 if r.encrypted { "evet" } else { "" },
                 if r.emergency { "evet" } else { "" },
             ));
@@ -301,6 +327,43 @@ fn where_clause(f: &Filter) -> (String, Vec<rusqlite::types::Value>) {
     }
     let sql = if conds.is_empty() { String::new() } else { format!("WHERE {}", conds.join(" AND ")) };
     (sql, args)
+}
+
+/// Merges back-to-back rows (newest first) of the same talker on the same channel.
+fn group(rows: Vec<CallRow>) -> Vec<CallRow> {
+    let mut out: Vec<CallRow> = Vec::new();
+    for r in rows {
+        if let Some(g) = out.last_mut() {
+            let same = g.freq_hz == r.freq_hz
+                && g.protocol == r.protocol
+                && g.talkgroup == r.talkgroup
+                && g.source == r.source
+                && g.access == r.access;
+            if same && g.start_ms - (r.start_ms + r.duration_ms) <= GROUP_GAP_MS {
+                let ber = match (g.ber_pct, r.ber_pct) {
+                    (Some(a), Some(b)) => {
+                        let (wa, wb) = (g.duration_ms.max(1) as f64, r.duration_ms.max(1) as f64);
+                        Some((a * wa + b * wb) / (wa + wb))
+                    }
+                    (a, b) => a.or(b),
+                };
+                g.start_ms = r.start_ms;
+                g.duration_ms += r.duration_ms;
+                g.count += r.count;
+                g.ber_pct = ber;
+                g.encrypted |= r.encrypted;
+                g.emergency |= r.emergency;
+                continue;
+            }
+        }
+        out.push(r);
+    }
+    out
+}
+
+/// A cell Excel keeps exactly as written (no "433.5", no locale reinterpretation).
+fn text_cell(s: &str) -> String {
+    format!("=\"{s}\"")
 }
 
 fn csv(s: &str) -> String {
@@ -369,5 +432,22 @@ mod tests {
         assert_eq!(by_freq.len(), 2);
         let p25 = log.query(&Filter { protocol: "P25".into(), ..Default::default() }).unwrap();
         assert!(p25.is_empty());
+    }
+
+    #[test]
+    fn groups_back_to_back_transmissions() {
+        let log = CallLog::in_memory();
+        for _ in 0..3 {
+            log.on_calls(&[call(1, "1", "2001", true)], 433_500_000);
+            log.on_calls(&[], 433_500_000);
+        }
+        log.on_calls(&[call(1, "1", "3105", true)], 433_500_000);
+        log.close_all();
+        assert_eq!(log.query(&Filter::default()).unwrap().len(), 4);
+        let g = log.query(&Filter { group: true, ..Default::default() }).unwrap();
+        assert_eq!(g.len(), 2, "{g:?}");
+        assert_eq!((g[0].source.as_str(), g[0].count), ("3105", 1));
+        assert_eq!((g[1].source.as_str(), g[1].count), ("2001", 3));
+        assert!(g[1].last_ms >= g[1].start_ms);
     }
 }

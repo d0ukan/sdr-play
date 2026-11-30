@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as ipc from "../lib/ipc";
 import type { CallRow } from "../lib/ipc";
 import { formatMHz } from "../lib/format";
+import { usePersistent } from "../lib/persist";
 import { protoName } from "./SidePanel";
 
 const RANGES = [
@@ -58,8 +59,9 @@ export function LogView({ onClose, onTune }: Props) {
   const [range, setRange] = useState<RangeId>("today");
   const [rows, setRows] = useState<CallRow[]>([]);
   const [note, setNote] = useState("");
+  const [group, setGroup] = usePersistent("logGroup", true);
 
-  const filter = (): ipc.LogFilter => ({ fromMs: fromMs(range), protocol, text, limit: 1000 });
+  const filter = (): ipc.LogFilter => ({ fromMs: fromMs(range), protocol, text, limit: 2000, group });
 
   useEffect(() => {
     let alive = true;
@@ -75,7 +77,7 @@ export function LogView({ onClose, onTune }: Props) {
       clearInterval(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text, protocol, range]);
+  }, [text, protocol, range, group]);
 
   const exportCsv = async () => {
     try {
@@ -107,7 +109,11 @@ export function LogView({ onClose, onTune }: Props) {
             <option key={r.id} value={r.id}>{r.label}</option>
           ))}
         </select>
-        <span className="muted">{rows.length} kayıt</span>
+        <label className="log-group" title="Aynı frekans, kişi ve erişim kodundaki art arda konuşmaları tek satırda topla">
+          <input type="checkbox" checked={group} onChange={(e) => setGroup(e.target.checked)} />
+          Birleştir
+        </label>
+        <span className="muted">{rows.length} satır</span>
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={exportCsv} title="Filtrelenmiş kayıtları Excel'de açılabilir dosyaya yaz">
           CSV'ye aktar
@@ -127,6 +133,7 @@ export function LogView({ onClose, onTune }: Props) {
           <thead>
             <tr>
               <th>Zaman</th>
+              <th>Adet</th>
               <th>Frekans</th>
               <th>Protokol</th>
               <th>TG</th>
@@ -141,8 +148,11 @@ export function LogView({ onClose, onTune }: Props) {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} className={r.active ? "live" : undefined} onClick={() => onTune(r.freqHz)} title="Bu frekansa git">
-                <td className="mono">{when(r.startMs)}</td>
-                <td className="mono">{formatMHz(r.freqHz, 4)}</td>
+                <td className="mono" title={r.count > 1 ? `İlk: ${when(r.startMs)}` : undefined}>
+                  {when(r.lastMs)}
+                </td>
+                <td className="muted">{r.count > 1 ? `${r.count}×` : ""}</td>
+                <td className="mono">{formatMHz(r.freqHz, 5)}</td>
                 <td className="proto">{protoName(r.protocol)}</td>
                 <td>{r.talkgroup}</td>
                 <td>{r.source}</td>

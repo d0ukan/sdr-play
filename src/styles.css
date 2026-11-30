@@ -260,6 +260,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .log-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .log-title { font-size: 15px; font-weight: 500; }
 .log-search { width: 240px; }
+.log-group { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .log-close { font-size: 16px; }
 .log-note { padding: 6px 14px; color: var(--warn); font-size: 12px; cursor: pointer; border-bottom: 1px solid var(--border); }
 .log-table-wrap { flex: 1; overflow: auto; }

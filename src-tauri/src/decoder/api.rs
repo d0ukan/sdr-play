@@ -19,7 +19,7 @@ pub struct CallInfo {
     pub source: String,
     /// "CC", "NAC", "RAN", ... (what `access_value` is).
     pub access_kind: String,
-    /// Color code (DMR, decimal), NAC (P25, hex) or RAN (NXDN).
+    /// Color code (DMR, decimal), NAC (P25, "#hex / decimal") or RAN (NXDN).
     pub access_value: String,
     pub encrypted: bool,
     pub emergency: bool,
@@ -58,7 +58,8 @@ fn convert(raw: RawSlot) -> CallInfo {
         (_, false) => (String::new(), String::new()),
         (1, true) => ("CC".to_string(), raw.receive_value.to_string()),
         (2, true) => ("RAN".to_string(), raw.receive_value.to_string()),
-        (3, true) => ("NAC".to_string(), format!("{:03X}", raw.receive_value)),
+        // NAC: hex as programmed in radios, then decimal.
+        (3, true) => ("NAC".to_string(), format!("#{:03X} / {}", raw.receive_value, raw.receive_value)),
         _ => (String::new(), String::new()),
     };
     let pick = |text: String, id: u64| {
@@ -220,7 +221,7 @@ mod tests {
                 talkgroup: "101".into(),
                 source: "7".into(),
                 access_kind: "NAC".into(),
-                access_value: "293".into(),
+                access_value: "#293 / 659".into(),
                 encrypted: false,
                 emergency: false,
                 elapsed_ms: 1815,
