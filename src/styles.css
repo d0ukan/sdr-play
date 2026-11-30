@@ -282,3 +282,4 @@ button:disabled { opacity: 0.5; cursor: default; }
 .ident { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 13px; }
 .ident b { font-weight: 500; color: var(--accent); }
 .ident-sub { color: var(--faint); font-size: 11px; margin-top: 2px; }
+.ident-fix { display: block; margin-top: 4px; color: var(--warn); text-decoration: none; font-size: 11px; }

@@ -81,7 +81,11 @@ function QualityLine({ q }: { q: QualityInfo }) {
 }
 
 /** Measured signal signature: "Tahmin: DMR" plus the numbers behind it. */
-function IdentLine({ id }: { id: SignalIdent }) {
+function IdentLine({ id, vfoHz, onTune }: { id: SignalIdent; vfoHz: number; onTune: (hz: number) => void }) {
+  // Radios are often a few kHz off the dial; offer the measured centre (on a 6.25 kHz grid if close).
+  const centre = vfoHz + id.offsetHz;
+  const grid = Math.round(centre / 6250) * 6250;
+  const target = Math.abs(grid - centre) < 600 ? grid : Math.round(centre / 100) * 100;
   const parts: string[] = [];
   if (id.family === "fsk" && id.levels && id.symbolRate) parts.push(`${id.levels}FSK ${id.symbolRate}`);
   if (id.family === "psk" && id.symbolRate) parts.push(`PSK ${(id.symbolRate / 1000).toFixed(id.symbolRate % 1000 ? 1 : 0)}k sembol/sn`);
@@ -96,6 +100,11 @@ function IdentLine({ id }: { id: SignalIdent }) {
       </div>
       {parts.length > 0 && <div className="ident-sub">{parts.join(" · ")}</div>}
       {id.note && <div className="ident-sub">{id.note}</div>}
+      {Math.abs(id.offsetHz) > 1500 && (
+        <button className="link ident-fix" onClick={() => onTune(target)} title="Sinyalin ölçülen merkezine git">
+          Sinyal {(id.offsetHz / 1000).toFixed(1)} kHz kayık · {formatMHz(target, 5)} MHz'e git
+        </button>
+      )}
     </div>
   );
 }
@@ -152,7 +161,7 @@ export function SidePanel({
           {running && level && digital && <>Sinyal {level.db.toFixed(0)} dB</>}
         </div>
 
-        {running && ident && ident.family !== "none" && <IdentLine id={ident} />}
+        {running && ident && ident.family !== "none" && <IdentLine id={ident} vfoHz={vfoHz} onTune={onTune} />}
         {digital && running && shown.length === 0 && <p className="hint">Dijital yayın bekleniyor…</p>}
         {digital &&
           shown.map((c) => (

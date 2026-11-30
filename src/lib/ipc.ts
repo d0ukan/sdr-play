@@ -233,6 +233,8 @@ export interface SignalIdent {
   deviationHz: number | null;
   tdma: boolean;
   ctcssHz: number | null;
+  /** Signal centre relative to the tuned frequency, Hz. */
+  offsetHz: number;
   note: string;
 }
 
