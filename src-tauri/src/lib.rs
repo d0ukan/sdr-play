@@ -5,6 +5,7 @@ pub mod decoder;
 pub mod device;
 pub mod dsp;
 pub mod engine;
+pub mod ident;
 pub mod scanner;
 
 mod commands;

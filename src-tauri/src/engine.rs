@@ -50,6 +50,9 @@ pub struct EngineConfig {
     pub aprs: bool,
     #[serde(skip)]
     pub on_aprs: Option<crate::aprs::AprsSink>,
+    /// Signal identification results for the listened channel.
+    #[serde(skip)]
+    pub on_ident: Option<crate::ident::IdentSink>,
 }
 
 impl Default for EngineConfig {
@@ -70,6 +73,7 @@ impl Default for EngineConfig {
             listen_hz: None,
             aprs: true,
             on_aprs: None,
+            on_ident: None,
         }
     }
 }
@@ -343,6 +347,9 @@ fn run(
     let mut squelch_db = cfg.squelch_db;
     let mut aprs_on = cfg.aprs;
     let mut aprs_rx: Option<crate::aprs::Receiver> = None;
+    let mut ident = crate::ident::Analyzer::new(demod.if_rate(), 0.5);
+    let mut ident_center = center;
+    let mut ident_offset = vfo_offset;
     // Digital mode with AM as the analog fallback: a second, AM demodulator on the same channel.
     let mut aux: Option<Demodulator> = None;
     let mut aux_buf: Vec<f32> = Vec::new();
@@ -843,6 +850,17 @@ fn run(
             );
         }
         let (p, mut open) = demod.process(&iq, &mut audio_buf);
+        // Signal identification of the listened channel.
+        if let Some(sink) = &cfg.on_ident {
+            if (center, vfo_offset) != (ident_center, ident_offset) {
+                ident.reset();
+                ident_center = center;
+                ident_offset = vfo_offset;
+            }
+            if let Some(id) = ident.push(demod.if_samples()) {
+                (sink.0)(id);
+            }
+        }
         // APRS: 1200 baud packets in FM audio.
         if aprs_on && demod.mode() == Mode::Nfm && cfg.on_aprs.is_some() {
             let rx = aprs_rx.get_or_insert_with(|| crate::aprs::Receiver::new(demod.audio_rate()));

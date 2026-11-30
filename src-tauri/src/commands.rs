@@ -90,6 +90,10 @@ pub fn start(
     let mut config = args.config;
     config.listen_hz = Some(listen.clone());
     let (aprs_log, aprs_app) = (log.clone(), app.clone());
+    let ident_app = app.clone();
+    config.on_ident = Some(crate::ident::IdentSink(Arc::new(move |id| {
+        let _ = ident_app.emit("signal-ident", id);
+    })));
     config.on_aprs = Some(crate::aprs::AprsSink(Arc::new(move |p| {
         aprs_log.on_aprs(&p);
         let _ = aprs_app.emit("aprs-packet", p);

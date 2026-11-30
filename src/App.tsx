@@ -59,6 +59,8 @@ export default function App() {
   const [logOpen, setLogOpen] = useState(false);
   const [aprsOpen, setAprsOpen] = useState(false);
   const [aprsCount, setAprsCount] = useState(0);
+  const [ident, setIdent] = useState<ipc.SignalIdent | null>(null);
+  const scanStateRef = useRef<ScanState>("off");
   const [info, setInfo] = useState<ipc.StartInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("device");
@@ -102,6 +104,7 @@ export default function App() {
   const [protocols, setProtocolsState] = usePersistent<ipc.Protocol[]>("protocols", DEFAULT_PROTOCOLS);
 
   vfoRef.current = vfoHz;
+  scanStateRef.current = scanState;
 
   // Escape closes the log or settings screen.
   useEffect(() => {
@@ -115,6 +118,20 @@ export default function App() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [logOpen, settingsOpen, aprsOpen]);
+
+  // Signal identification; while the scanner holds, tag the found entry with it.
+  useEffect(() => {
+    const un = ipc.onSignalIdent((id) => {
+      setIdent(id);
+      if (id.family !== "none" && scanStateRef.current === "holding") {
+        const hz = vfoRef.current;
+        setFound((list) => list.map((f) => (f.freqHz === hz ? { ...f, guess: id.label } : f)));
+      }
+    });
+    return () => {
+      un.then((u) => u());
+    };
+  }, []);
 
   // APRS packets: count them and show the latest in the status bar.
   useEffect(() => {
@@ -256,6 +273,7 @@ export default function App() {
     setQuality(null);
     setRecStart(null);
     setScanState("off");
+    setIdent(null);
   };
 
   /** Moves the listening frequency; recenters the hardware only when the VFO nears the band edge. */
@@ -618,6 +636,7 @@ export default function App() {
           onTune={(hz) => tune(hz)}
           protocols={protocols}
           onProtocols={changeProtocols}
+          ident={ident}
         />
       </div>
       <ScanBar

@@ -221,3 +221,20 @@ export const setAprs = (on: boolean) => invoke<void>("set_aprs", { on });
 export const openMap = (lat: number, lon: number) => invoke<void>("open_map", { lat, lon });
 export const onAprsPacket = (cb: (p: AprsPacket) => void): Promise<UnlistenFn> =>
   listen<AprsPacket>("aprs-packet", (e) => cb(e.payload));
+
+/** What the listened signal most likely is (measured, not decoded). */
+export interface SignalIdent {
+  label: string;
+  family: "fm" | "am" | "fsk" | "psk" | "carrier" | "none";
+  bandwidthHz: number;
+  snrDb: number;
+  symbolRate: number | null;
+  levels: number | null;
+  deviationHz: number | null;
+  tdma: boolean;
+  ctcssHz: number | null;
+  note: string;
+}
+
+export const onSignalIdent = (cb: (i: SignalIdent) => void): Promise<UnlistenFn> =>
+  listen<SignalIdent>("signal-ident", (e) => cb(e.payload));

@@ -3,7 +3,7 @@ import type { CallInfo, Mode, QualityInfo } from "../lib/ipc";
 import { frameBus } from "../lib/frameBus";
 import { formatMHz } from "../lib/format";
 import { modeInfo } from "../lib/modes";
-import { isAnalog, type Protocol } from "../lib/ipc";
+import { isAnalog, type Protocol, type SignalIdent } from "../lib/ipc";
 import { ProtocolChips } from "./ProtocolChips";
 
 const METER_MIN = -80;
@@ -26,6 +26,8 @@ export interface FoundEntry {
   undecoded?: boolean;
   /** An encrypted call was seen there. */
   encrypted?: boolean;
+  /** Signal identification result while the scanner listened there. */
+  guess?: string;
 }
 
 function ago(ms: number): string {
@@ -50,6 +52,7 @@ interface Props {
   onTune: (hz: number) => void;
   protocols: Protocol[];
   onProtocols: (p: Protocol[]) => void;
+  ident: SignalIdent | null;
 }
 
 const pct = (db: number) => Math.min(100, Math.max(0, ((db - METER_MIN) / (METER_MAX - METER_MIN)) * 100));
@@ -77,6 +80,26 @@ function QualityLine({ q }: { q: QualityInfo }) {
   );
 }
 
+/** Measured signal signature: "Tahmin: DMR" plus the numbers behind it. */
+function IdentLine({ id }: { id: SignalIdent }) {
+  const parts: string[] = [];
+  if (id.family === "fsk" && id.levels && id.symbolRate) parts.push(`${id.levels}FSK ${id.symbolRate}`);
+  if (id.family === "psk" && id.symbolRate) parts.push(`PSK ${(id.symbolRate / 1000).toFixed(id.symbolRate % 1000 ? 1 : 0)}k sembol/sn`);
+  if (id.deviationHz && id.family !== "psk") parts.push(`±${(id.deviationHz / 1000).toFixed(1)} kHz`);
+  if (id.bandwidthHz > 0) parts.push(`${(id.bandwidthHz / 1000).toFixed(1)} kHz genişlik`);
+  if (id.tdma) parts.push("TDMA");
+  if (id.ctcssHz) parts.push(`CTCSS ${id.ctcssHz} Hz`);
+  return (
+    <div className="ident" title={`SNR ${id.snrDb.toFixed(0)} dB${id.note ? ` · ${id.note}` : ""}`}>
+      <div>
+        <span className="muted">Tahmin:</span> <b>{id.label}</b>
+      </div>
+      {parts.length > 0 && <div className="ident-sub">{parts.join(" · ")}</div>}
+      {id.note && <div className="ident-sub">{id.note}</div>}
+    </div>
+  );
+}
+
 export function SidePanel({
   running,
   vfoHz,
@@ -92,6 +115,7 @@ export function SidePanel({
   onTune,
   protocols,
   onProtocols,
+  ident,
 }: Props) {
   // Sample the frame bus at ~8 Hz; enough for a readable meter without re-rendering at 25 fps.
   const [level, setLevel] = useState<{ db: number; open: boolean } | null>(null);
@@ -128,6 +152,7 @@ export function SidePanel({
           {running && level && digital && <>Sinyal {level.db.toFixed(0)} dB</>}
         </div>
 
+        {running && ident && ident.family !== "none" && <IdentLine id={ident} />}
         {digital && running && shown.length === 0 && <p className="hint">Dijital yayın bekleniyor…</p>}
         {digital &&
           shown.map((c) => (
@@ -182,7 +207,7 @@ export function SidePanel({
               <button className="found-main" onClick={() => onTune(f.freqHz)} title="Bu frekansa git (taramayı durdurur)">
                 <span className="mono">{formatMHz(f.freqHz, 4)}</span>
                 <span className={f.protocol ? "proto" : "muted"}>
-                  {f.protocol ? protoName(f.protocol) : f.undecoded ? "çözülemedi" : ""}
+                  {f.protocol ? protoName(f.protocol) : f.guess ? `${f.guess}?` : f.undecoded ? "çözülemedi" : ""}
                   {f.encrypted && <span className="enc" title="Şifreli yayın: ses çözülemez"> 🔒 şifreli</span>}
                 </span>
                 <span className="muted found-meta">+{f.maxDb.toFixed(0)} dB · {f.count}× · {ago(f.lastSeen)}</span>

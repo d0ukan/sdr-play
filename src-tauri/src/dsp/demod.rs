@@ -104,6 +104,15 @@ impl Demodulator {
         }
     }
 
+    /// Channel-centred IF samples from the last `process` call (VFO at DC).
+    pub fn if_samples(&self) -> &[Complex32] {
+        &self.if_buf
+    }
+
+    pub fn if_rate(&self) -> u32 {
+        self.if_rate
+    }
+
     pub fn audio_rate(&self) -> u32 {
         self.audio_rate
     }
