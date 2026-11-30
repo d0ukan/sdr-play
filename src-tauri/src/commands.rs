@@ -151,7 +151,22 @@ pub fn log_export(state: State<'_, AppState>, filter: Filter) -> Result<String, 
 /// Opens the log folder in the file manager.
 #[tauri::command]
 pub fn open_log_dir() -> Result<(), String> {
-    let dir = calllog::log_dir();
+    open_folder(calllog::log_dir())
+}
+
+/// Opens the raw I/Q recordings folder in the file manager.
+#[tauri::command]
+pub fn open_recordings_dir() -> Result<(), String> {
+    open_folder(recordings_dir())
+}
+
+fn recordings_dir() -> std::path::PathBuf {
+    std::env::var("SDR_PLAY_REC_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("recordings"))
+}
+
+fn open_folder(dir: std::path::PathBuf) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
     let shown = dir.display().to_string().trim_start_matches(r"\\?\").to_string();
@@ -198,9 +213,7 @@ pub fn set_squelch(state: State<'_, AppState>, squelch_db: Option<f32>) -> Resul
 /// `<center_hz>_<vfo_offset_hz>_<unix_time>.iq` (u8 interleaved, sample rate 2.4 MS/s).
 #[tauri::command]
 pub fn start_recording(state: State<'_, AppState>, center_hz: u32, vfo_offset_hz: i32) -> Result<String, String> {
-    let dir = std::env::var("SDR_PLAY_REC_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|_| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("recordings"));
+    let dir = recordings_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

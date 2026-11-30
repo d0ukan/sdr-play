@@ -190,3 +190,7 @@ export interface LogFilter {
 export const logQuery = (filter: LogFilter) => invoke<CallRow[]>("log_query", { filter });
 export const logExport = (filter: LogFilter) => invoke<string>("log_export", { filter });
 export const openLogDir = () => invoke<void>("open_log_dir");
+export const openRecordingsDir = () => invoke<void>("open_recordings_dir");
+
+/** Native menu item clicked (its id). */
+export const onMenu = (cb: (id: string) => void): Promise<UnlistenFn> => listen<string>("menu", (e) => cb(e.payload));

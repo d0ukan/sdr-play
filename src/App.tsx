@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { SettingsPanel } from "./components/SettingsPanel";
+import { SettingsPanel, type SettingsSection } from "./components/SettingsPanel";
 import { LogView } from "./components/LogView";
 import { ScanBar, type ScanState } from "./components/ScanBar";
 import { SidePanel, type FoundEntry, type HistoryEntry } from "./components/SidePanel";
@@ -12,6 +12,7 @@ import { frameBus } from "./lib/frameBus";
 import * as ipc from "./lib/ipc";
 import { modeInfo } from "./lib/modes";
 import { usePersistent } from "./lib/persist";
+import { resetView, zoomAt } from "./lib/view";
 
 const MIN_HZ = 24e6;
 const MAX_HZ = 1766e6;
@@ -57,6 +58,7 @@ export default function App() {
   const [logOpen, setLogOpen] = useState(false);
   const [info, setInfo] = useState<ipc.StartInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("device");
   const [message, setMessage] = useState<string | null>(null);
   const [fps, setFps] = useState(0);
   const frameCount = useRef(0);
@@ -95,28 +97,17 @@ export default function App() {
 
   vfoRef.current = vfoHz;
 
-  // Close the settings popover on a click outside it (or Escape).
-  // Escape closes the log screen.
+  // Escape closes the log or settings screen.
   useEffect(() => {
-    if (!logOpen) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setLogOpen(false);
+    if (!logOpen && !settingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setLogOpen(false);
+      setSettingsOpen(false);
+    };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [logOpen]);
-
-  useEffect(() => {
-    if (!settingsOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (!(e.target as Element).closest?.(".settings, .gear")) setSettingsOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setSettingsOpen(false);
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [settingsOpen]);
+  }, [logOpen, settingsOpen]);
 
   const report = (e: unknown) => setMessage(String(e));
 
@@ -325,6 +316,97 @@ export default function App() {
     whenRunning(() => ipc.setLockouts([]));
   };
 
+  const changeProtocols = (p: ipc.Protocol[]) => {
+    setProtocolsState(p);
+    whenRunning(() => ipc.setProtocols(p));
+  };
+
+  const changeThreshold = (db: number) => {
+    setScanThreshold(db);
+    if (scanState !== "off") whenRunning(() => ipc.setScanThreshold(db));
+  };
+
+  const toggleLog = () => {
+    setSettingsOpen(false);
+    setLogOpen(!logOpen);
+  };
+
+  const toggleSettings = (section?: SettingsSection) => {
+    const open = section !== undefined || !settingsOpen;
+    if (open) refreshDevices();
+    if (section) setSettingsSection(section);
+    setLogOpen(false);
+    setSettingsOpen(open);
+  };
+
+  const exportLog = async () => {
+    try {
+      const path = await ipc.logExport({ group: true, limit: 10000 });
+      setMessage(`CSV kaydedildi: ${path}`);
+    } catch (e) {
+      report(e);
+    }
+  };
+
+  // Native menu: always act on the latest state.
+  const onMenuRef = useRef<(id: string) => void>(() => {});
+  onMenuRef.current = (id: string) => {
+    const modes: Record<string, ipc.Mode> = { mode_digital: "digital", mode_nfm: "nfm", mode_am: "am", mode_wfm: "wfm" };
+    if (modes[id]) return changeMode(modes[id]);
+    switch (id) {
+      case "start":
+        if (running) stop();
+        else if (canStart) start();
+        break;
+      case "record":
+        if (running) toggleRecording();
+        break;
+      case "export_csv":
+        exportLog();
+        break;
+      case "open_logs":
+        ipc.openLogDir().catch(report);
+        break;
+      case "open_recordings":
+        ipc.openRecordingsDir().catch(report);
+        break;
+      case "log":
+        toggleLog();
+        break;
+      case "settings":
+        toggleSettings();
+        break;
+      case "shortcuts":
+        toggleSettings("about");
+        break;
+      case "zoom_in":
+        zoomAt(0.5, 2);
+        break;
+      case "zoom_out":
+        zoomAt(0.5, 0.5);
+        break;
+      case "zoom_reset":
+        resetView();
+        break;
+      case "scan":
+        if (scanState !== "off") ipc.stopScan().catch(report);
+        else if (running) startScan();
+        break;
+      case "scan_skip":
+        if (scanState === "holding") ipc.scanSkip().catch(report);
+        break;
+      case "clear_lockouts":
+        clearLockouts();
+        break;
+    }
+  };
+  useEffect(() => {
+    const un = ipc.onMenu((id) => onMenuRef.current(id));
+    return () => {
+      un.then((u) => u());
+    };
+  }, []);
+
   const canStart = devices.length > 0;
 
   return (
@@ -352,52 +434,58 @@ export default function App() {
         }}
         settingsOpen={settingsOpen}
         logOpen={logOpen}
-        onToggleLog={() => setLogOpen(!logOpen)}
-        onToggleSettings={() => {
-          if (!settingsOpen) refreshDevices();
-          setSettingsOpen(!settingsOpen);
-        }}
+        onToggleLog={toggleLog}
+        onToggleSettings={() => toggleSettings()}
       />
-      {settingsOpen && (
-        <SettingsPanel
-          devices={devices}
-          deviceIndex={deviceIndex}
-          onDeviceIndex={setDeviceIndex}
-          running={running}
-          step={step}
-          onStep={setStep}
-          gains={info?.gains ?? []}
-          gain={gain}
-          onGain={(g) => {
-            setGainState(g);
-            whenRunning(() => ipc.setGain(g));
-          }}
-          ppm={ppm}
-          onPpm={(p) => {
-            setPpmState(p);
-            whenRunning(() => ipc.setPpm(p));
-          }}
-          fftSize={fftSize}
-          onFftSize={(n) => {
-            setFftSizeState(n);
-            whenRunning(() => ipc.setFftSize(n));
-          }}
-          undecoded={undecoded}
-          onUndecoded={setUndecoded}
-          skipCarriers={skipCarriers}
-          onSkipCarriers={setSkipCarriers}
-          dbMin={dbMin}
-          dbMax={dbMax}
-          onDbRange={(min, max) => {
-            if (max > min) {
-              setDbMin(min);
-              setDbMax(max);
-            }
-          }}
-          onAutoLevel={autoLevel}
-        />
-      )}
       <div className="main">
+        {settingsOpen && (
+          <SettingsPanel
+            section={settingsSection}
+            onSection={setSettingsSection}
+            onClose={() => setSettingsOpen(false)}
+            protocols={protocols}
+            onProtocols={changeProtocols}
+            scanThreshold={scanThreshold}
+            onScanThreshold={changeThreshold}
+            onOpenLogDir={() => ipc.openLogDir().catch(report)}
+            onOpenRecDir={() => ipc.openRecordingsDir().catch(report)}
+            devices={devices}
+            deviceIndex={deviceIndex}
+            onDeviceIndex={setDeviceIndex}
+            running={running}
+            step={step}
+            onStep={setStep}
+            gains={info?.gains ?? []}
+            gain={gain}
+            onGain={(g) => {
+              setGainState(g);
+              whenRunning(() => ipc.setGain(g));
+            }}
+            ppm={ppm}
+            onPpm={(p) => {
+              setPpmState(p);
+              whenRunning(() => ipc.setPpm(p));
+            }}
+            fftSize={fftSize}
+            onFftSize={(n) => {
+              setFftSizeState(n);
+              whenRunning(() => ipc.setFftSize(n));
+            }}
+            undecoded={undecoded}
+            onUndecoded={setUndecoded}
+            skipCarriers={skipCarriers}
+            onSkipCarriers={setSkipCarriers}
+            dbMin={dbMin}
+            dbMax={dbMax}
+            onDbRange={(min, max) => {
+              if (max > min) {
+                setDbMin(min);
+                setDbMax(max);
+              }
+            }}
+            onAutoLevel={autoLevel}
+          />
+        )}
         {logOpen && (
           <LogView
             onClose={() => setLogOpen(false)}
@@ -437,10 +525,7 @@ export default function App() {
           onClearLockouts={clearLockouts}
           onTune={(hz) => tune(hz)}
           protocols={protocols}
-          onProtocols={(p) => {
-            setProtocolsState(p);
-            whenRunning(() => ipc.setProtocols(p));
-          }}
+          onProtocols={changeProtocols}
         />
       </div>
       <ScanBar
@@ -448,10 +533,7 @@ export default function App() {
         bandId={bandId}
         onBand={setBandId}
         threshold={scanThreshold}
-        onThreshold={(db) => {
-          setScanThreshold(db);
-          if (scanState !== "off") whenRunning(() => ipc.setScanThreshold(db));
-        }}
+        onThreshold={changeThreshold}
         customStart={customRange.start}
         customEnd={customRange.end}
         onCustom={(start, end) => setCustomRange({ start, end })}

@@ -7,10 +7,17 @@ pub mod engine;
 pub mod scanner;
 
 mod commands;
+mod menu;
 
 pub fn run() {
     tauri::Builder::default()
         .manage(commands::AppState::default())
+        .setup(|app| {
+            let menu = menu::build(app.handle())?;
+            app.set_menu(menu)?;
+            Ok(())
+        })
+        .on_menu_event(|app, event| menu::handle(app, event.id().as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::list_devices,
             commands::start,
@@ -30,6 +37,7 @@ pub fn run() {
             commands::log_query,
             commands::log_export,
             commands::open_log_dir,
+            commands::open_recordings_dir,
             commands::set_lockouts,
             commands::start_recording,
             commands::stop_recording,

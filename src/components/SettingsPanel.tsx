@@ -1,9 +1,38 @@
-import type { DeviceInfo, Undecoded } from "../lib/ipc";
+import type { DeviceInfo, Protocol, Undecoded } from "../lib/ipc";
+import { ProtocolChips } from "./ProtocolChips";
 
 const STEPS = [1e3, 5e3, 6.25e3, 10e3, 12.5e3, 25e3, 100e3, 1e6];
-const FFT_SIZES = [1024, 2048, 4096, 8192];
+const FFT_SIZES = [1024, 2048, 4096, 8192, 16384];
+
+export type SettingsSection = "device" | "display" | "digital" | "scan" | "log" | "about";
+
+const SECTIONS: { id: SettingsSection; label: string }[] = [
+  { id: "device", label: "Cihaz" },
+  { id: "display", label: "Görünüm" },
+  { id: "digital", label: "Dijital" },
+  { id: "scan", label: "Tarama" },
+  { id: "log", label: "Kayıtlar" },
+  { id: "about", label: "Kısayollar ve hakkında" },
+];
+
+const SHORTCUTS: [string, string][] = [
+  ["F5", "Başlat / durdur"],
+  ["F6", "Taramayı başlat / durdur"],
+  ["F7", "Taramada bu frekansı atla"],
+  ["Ctrl + 1 … 4", "Mod: Dijital, FM, AM, Radyo"],
+  ["Ctrl + L", "Çağrı kaydı"],
+  ["Ctrl + ,", "Ayarlar"],
+  ["Ctrl + E", "Çağrı kaydını CSV'ye aktar"],
+  ["Ctrl + tekerlek", "Spektrumu yakınlaştır"],
+  ["Sürükle / çift tık", "Spektrumu kaydır / sıfırla"],
+  ["Tekerlek", "Frekansı adım adım değiştir"],
+  ["Esc", "Açık ekranı kapat"],
+];
 
 interface Props {
+  section: SettingsSection;
+  onSection: (s: SettingsSection) => void;
+  onClose: () => void;
   devices: DeviceInfo[];
   deviceIndex: number;
   onDeviceIndex: (i: number) => void;
@@ -21,17 +50,112 @@ interface Props {
   dbMax: number;
   onDbRange: (min: number, max: number) => void;
   onAutoLevel: () => void;
+  protocols: Protocol[];
+  onProtocols: (p: Protocol[]) => void;
+  scanThreshold: number;
+  onScanThreshold: (db: number) => void;
   undecoded: Undecoded;
   onUndecoded: (u: Undecoded) => void;
   skipCarriers: boolean;
   onSkipCarriers: (v: boolean) => void;
+  onOpenLogDir: () => void;
+  onOpenRecDir: () => void;
 }
 
-/** Advanced settings, hidden behind the gear button. Defaults work without touching these. */
+/** Full-screen settings, split into sections. Defaults work without touching anything here. */
 export function SettingsPanel(p: Props) {
   return (
-    <div className="settings">
-      <Row label="Cihaz">
+    <div className="settings-view">
+      <nav className="settings-nav">
+        <div className="settings-title">Ayarlar</div>
+        {SECTIONS.map((s) => (
+          <button
+            key={s.id}
+            className={p.section === s.id ? "nav-item active" : "nav-item"}
+            onClick={() => p.onSection(s.id)}
+          >
+            {s.label}
+          </button>
+        ))}
+      </nav>
+      <div className="settings-body">
+        <button className="icon settings-close" onClick={p.onClose} title="Kapat (Esc)">✕</button>
+        {p.section === "device" && <DeviceSection {...p} />}
+        {p.section === "display" && <DisplaySection {...p} />}
+        {p.section === "digital" && (
+          <Section title="Dijital" hint="Sağ paneldeki düğmelerle aynı seçim. Taramada da geçerli.">
+            <Row label="Çözülecek protokoller">
+              <ProtocolChips value={p.protocols} onChange={p.onProtocols} />
+            </Row>
+            <p className="hint">
+              FM açıksa, dijital çağrı yokken analog FM de duyulur (squelch üst çubukta). TETRA ve trunk takibi henüz yok.
+            </p>
+          </Section>
+        )}
+        {p.section === "scan" && (
+          <Section title="Tarama" hint="Değişiklikler sonraki taramada geçerli; eşik hemen uygulanır.">
+            <Row label="Eşik">
+              <input
+                type="range"
+                min={4}
+                max={30}
+                step={1}
+                value={p.scanThreshold}
+                onChange={(e) => p.onScanThreshold(Number(e.target.value))}
+              />
+              <span className="mono">+{p.scanThreshold} dB</span>
+              <small>gürültünün üstü; çöplere takılıyorsa artır</small>
+            </Row>
+            <Row label="Çözülemeyen sinyal">
+              <select value={p.undecoded} onChange={(e) => p.onUndecoded(e.target.value as Undecoded)}>
+                <option value="skip">5 dk atla</option>
+                <option value="session">Bu tarama boyunca atla</option>
+                <option value="lock">Kalıcı kilitle</option>
+              </select>
+              <small>Dijital modda 4 sn içinde çözülemezse</small>
+            </Row>
+            <Row label="Taşıyıcıları geç">
+              <input type="checkbox" checked={p.skipCarriers} onChange={(e) => p.onSkipCarriers(e.target.checked)} />
+              <small>Dijitalde modülasyonsuz parazitleri yok say</small>
+            </Row>
+          </Section>
+        )}
+        {p.section === "log" && (
+          <Section title="Kayıtlar">
+            <Row label="Çağrı kaydı">
+              <button className="btn" onClick={p.onOpenLogDir}>Klasörü aç</button>
+              <small>logs/calls.db · CSV dosyaları da buraya yazılır</small>
+            </Row>
+            <Row label="Ham sinyal (IQ)">
+              <button className="btn" onClick={p.onOpenRecDir}>Klasörü aç</button>
+              <small>recordings/ · alt çubuktaki ● Kaydet ile</small>
+            </Row>
+          </Section>
+        )}
+        {p.section === "about" && (
+          <Section title="Kısayollar">
+            <table className="shortcuts">
+              <tbody>
+                {SHORTCUTS.map(([k, v]) => (
+                  <tr key={k}>
+                    <td className="mono">{k}</td>
+                    <td>{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="hint">sdr-play · RTL-SDR alıcı ve dijital ses çözücü (dsd-neo).</p>
+          </Section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DeviceSection(p: Props) {
+  return (
+    <Section title="Cihaz">
+      <Row label="SDR">
         <select value={p.deviceIndex} disabled={p.running} onChange={(e) => p.onDeviceIndex(Number(e.target.value))}>
           {p.devices.length === 0 && <option value={0}>Bulunamadı</option>}
           {p.devices.map((d) => (
@@ -40,13 +164,7 @@ export function SettingsPanel(p: Props) {
             </option>
           ))}
         </select>
-      </Row>
-      <Row label="Adım">
-        <select value={p.step} onChange={(e) => p.onStep(Number(e.target.value))}>
-          {STEPS.map((s) => (
-            <option key={s} value={s}>{s >= 1e6 ? `${s / 1e6} MHz` : `${s / 1e3} kHz`}</option>
-          ))}
-        </select>
+        {p.running && <small>Değiştirmek için önce durdur</small>}
       </Row>
       <Row label="Kazanç (gain)">
         <select value={p.gain ?? "auto"} onChange={(e) => p.onGain(e.target.value === "auto" ? null : Number(e.target.value))}>
@@ -61,12 +179,28 @@ export function SettingsPanel(p: Props) {
         <input type="number" value={p.ppm} onChange={(e) => p.onPpm(Number(e.target.value) || 0)} />
         <small>ppm (V4 için 0)</small>
       </Row>
+    </Section>
+  );
+}
+
+function DisplaySection(p: Props) {
+  return (
+    <Section title="Görünüm">
+      <Row label="Ayar adımı">
+        <select value={p.step} onChange={(e) => p.onStep(Number(e.target.value))}>
+          {STEPS.map((s) => (
+            <option key={s} value={s}>{s >= 1e6 ? `${s / 1e6} MHz` : `${s / 1e3} kHz`}</option>
+          ))}
+        </select>
+        <small>tekerlek ve oklarla frekans değişimi</small>
+      </Row>
       <Row label="Spektrum çözünürlüğü">
         <select value={p.fftSize} onChange={(e) => p.onFftSize(Number(e.target.value))}>
           {FFT_SIZES.map((n) => (
             <option key={n} value={n}>{n}</option>
           ))}
         </select>
+        <small>yakınlaştırınca yüksek değer daha net</small>
       </Row>
       <Row label="Renk aralığı">
         <input type="number" step={5} value={p.dbMin} onChange={(e) => p.onDbRange(Number(e.target.value), p.dbMax)} />
@@ -74,21 +208,17 @@ export function SettingsPanel(p: Props) {
         <input type="number" step={5} value={p.dbMax} onChange={(e) => p.onDbRange(p.dbMin, Number(e.target.value))} />
         <button className="btn" onClick={p.onAutoLevel}>Otomatik</button>
       </Row>
+    </Section>
+  );
+}
 
-      <div className="settings-head">Tarama <small>(sonraki taramada geçerli)</small></div>
-      <Row label="Çözülemeyen sinyal">
-        <select value={p.undecoded} onChange={(e) => p.onUndecoded(e.target.value as Undecoded)}>
-          <option value="skip">5 dk atla</option>
-          <option value="session">Bu tarama boyunca atla</option>
-          <option value="lock">Kalıcı kilitle</option>
-        </select>
-        <small>Dijital</small>
-      </Row>
-      <Row label="Taşıyıcıları geç">
-        <input type="checkbox" checked={p.skipCarriers} onChange={(e) => p.onSkipCarriers(e.target.checked)} />
-        <small>Dijitalde modülasyonsuz parazitleri yok say</small>
-      </Row>
-    </div>
+function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="settings-section">
+      <h2>{title}</h2>
+      {hint && <p className="hint section-hint">{hint}</p>}
+      {children}
+    </section>
   );
 }
 
