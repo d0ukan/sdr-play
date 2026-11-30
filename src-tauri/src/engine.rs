@@ -136,11 +136,22 @@ const SCAN_SKIP_FOR: Duration = Duration::from_secs(30);
 const SCAN_HOLD_HYSTERESIS_DB: f32 = 3.0;
 /// Hardware center sits this far above a held channel (keeps it off DC).
 const SCAN_HOLD_OFFSET: i64 = 250_000;
+/// Digital mode: a held channel that never decodes within this time is skipped.
+const SCAN_DIGITAL_GRACE: Duration = Duration::from_secs(4);
+/// ...and ignored for this long (usually a steady carrier or a non-voice signal).
+const SCAN_UNDECODED_SKIP: Duration = Duration::from_secs(300);
 
 enum ScanPhase {
     Settle(u32),
     Measure(u32),
-    Hold { freq: u32, quiet_since: Option<Instant>, measured: u32 },
+    Hold {
+        freq: u32,
+        quiet_since: Option<Instant>,
+        measured: u32,
+        started: Instant,
+        /// Decoder activity counter when the hold began (digital mode only).
+        act0: Option<u64>,
+    },
 }
 
 struct Scanner {
@@ -482,6 +493,7 @@ fn run(
 
         // Scanner: while sweeping, blocks only feed the hop measurement (no audio).
         let mut listening = true;
+        let dec_act = decoder.as_ref().map(|d| d.activity());
         if let Some(sc) = scan.as_mut() {
             let now = Instant::now();
             match sc.phase {
@@ -508,7 +520,13 @@ fn run(
                         let target = if let Some(h) = hits.first() {
                             // Hold the strongest channel, tuned off DC.
                             let c = (h.freq_hz as i64 + SCAN_HOLD_OFFSET) as u32;
-                            sc.phase = ScanPhase::Hold { freq: h.freq_hz, quiet_since: None, measured: 0 };
+                            sc.phase = ScanPhase::Hold {
+                                freq: h.freq_hz,
+                                quiet_since: None,
+                                measured: 0,
+                                started: now,
+                                act0: dec_act,
+                            };
                             on_scan(ScanEvent::Status { state: "holding", freq_hz: h.freq_hz });
                             Some((c, h.freq_hz))
                         } else {
@@ -527,15 +545,25 @@ fn run(
                         }
                     }
                 }
-                ScanPhase::Hold { freq, quiet_since, measured } => {
+                ScanPhase::Hold { freq, quiet_since, measured, started, act0 } => {
                     sc.fft.process(&iq);
-                    let mut next = ScanPhase::Hold { freq, quiet_since, measured: measured + 1 };
-                    if measured + 1 >= SCAN_MEASURE_BLOCKS {
+                    let mut next = ScanPhase::Hold { freq, quiet_since, measured: measured + 1, started, act0 };
+                    // Digital: nothing decodable here (steady carrier, analog, data) -> move on.
+                    let undecoded = act0.is_some() && dec_act == act0 && now - started >= SCAN_DIGITAL_GRACE;
+                    if undecoded {
+                        sc.skip_until.insert(freq, now + SCAN_UNDECODED_SKIP);
+                        let hop = sc.advance(&mut on_scan);
+                        if dev.set_center_freq(hop).is_ok() {
+                            center = dev.center_freq();
+                            spectrum.reset();
+                        }
+                        next = ScanPhase::Settle(SCAN_SETTLE_BLOCKS);
+                    } else if measured + 1 >= SCAN_MEASURE_BLOCKS {
                         if let Some(bins) = sc.fft.take_db() {
                             let level = scanner::level_above_floor(&bins, center, sample_rate, &sc.cfg, SCAN_CHANNEL_BW, freq);
                             let active = level.is_some_and(|l| l >= sc.cfg.threshold_db - SCAN_HOLD_HYSTERESIS_DB);
                             let quiet = if active { None } else { Some(quiet_since.unwrap_or(now)) };
-                            next = ScanPhase::Hold { freq, quiet_since: quiet, measured: 0 };
+                            next = ScanPhase::Hold { freq, quiet_since: quiet, measured: 0, started, act0 };
                             if quiet.is_some_and(|q| now - q >= Duration::from_millis(sc.cfg.hang_ms as u64)) {
                                 let hop = sc.advance(&mut on_scan);
                                 if dev.set_center_freq(hop).is_ok() {

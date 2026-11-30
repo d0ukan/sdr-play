@@ -16,6 +16,7 @@ use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// Rate of the discriminator audio we feed in.
@@ -42,6 +43,7 @@ pub struct Decoder {
     audio: HeapCons<f32>,
     scale: f32,
     dropped: u64,
+    activity: Arc<AtomicU64>,
 }
 
 impl Decoder {
@@ -119,13 +121,29 @@ impl Decoder {
             }
         })?;
 
+        let activity = Arc::new(AtomicU64::new(0));
+        let act = activity.clone();
         spawn("dsd-api", move || {
-            if let Err(e) = api::run(port, |ev| on_event(ev)) {
+            if let Err(e) = api::run(port, |ev| {
+                let synced = match &ev {
+                    ApiEvent::Calls(calls) => calls.iter().any(|c| c.active),
+                    ApiEvent::Quality(_) => true,
+                };
+                if synced {
+                    act.fetch_add(1, Ordering::Relaxed);
+                }
+                on_event(ev)
+            }) {
                 eprintln!("{e}");
             }
         })?;
 
-        Ok(Self { child, tx: Some(tx), audio: cons, scale: input_scale(), dropped: 0 })
+        Ok(Self { child, tx: Some(tx), audio: cons, scale: input_scale(), dropped: 0, activity })
+    }
+
+    /// Counter that grows whenever the decoder reports a synced call or voice quality.
+    pub fn activity(&self) -> u64 {
+        self.activity.load(Ordering::Relaxed)
     }
 
     /// Input blocks dropped because the decoder fell behind (should stay 0).
