@@ -27,9 +27,14 @@ fn main() -> Result<(), String> {
     let start = Instant::now();
     let end = start + Duration::from_secs(secs);
     let mut total = 0usize;
-    println!("recording {secs} s at {:.4} MHz -> {out}", center as f64 / 1e6);
+    println!(
+        "recording {secs} s at {:.4} MHz -> {out}",
+        center as f64 / 1e6
+    );
     while Instant::now() < end {
-        let block = stream.recv(Duration::from_secs(2)).map_err(|e| format!("stream: {e}"))?;
+        let block = stream
+            .recv(Duration::from_secs(2))
+            .map_err(|e| format!("stream: {e}"))?;
         file.write_all(&block).map_err(|e| e.to_string())?;
         total += block.len();
     }

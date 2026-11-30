@@ -16,7 +16,11 @@ fn link_rtlsdr() {
     }
 
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let lib_dir = manifest.join("..").join("tools").join("rtl-sdr-blog").join("x64");
+    let lib_dir = manifest
+        .join("..")
+        .join("tools")
+        .join("rtl-sdr-blog")
+        .join("x64");
     println!("cargo:rerun-if-changed={}", lib_dir.display());
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
     println!("cargo:rustc-link-lib=dylib=rtlsdr");

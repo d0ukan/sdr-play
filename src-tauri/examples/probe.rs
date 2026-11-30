@@ -11,7 +11,10 @@ use std::time::Duration;
 
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let center: u32 = args.first().map(|s| s.parse().unwrap()).unwrap_or(100_000_000);
+    let center: u32 = args
+        .first()
+        .map(|s| s.parse().unwrap())
+        .unwrap_or(100_000_000);
     let offset: i32 = args.get(1).map(|s| s.parse().unwrap()).unwrap_or(0);
     let mode = match args.get(2).map(String::as_str) {
         Some("am") => Mode::Am,
@@ -28,7 +31,13 @@ fn main() -> Result<(), String> {
 
     let frames = Arc::new(Mutex::new(Vec::new()));
     let sink = frames.clone();
-    let cfg = EngineConfig { center_hz: center, vfo_offset_hz: offset, mode, audio, ..Default::default() };
+    let cfg = EngineConfig {
+        center_hz: center,
+        vfo_offset_hz: offset,
+        mode,
+        audio,
+        ..Default::default()
+    };
     let engine = Engine::start(
         dev,
         cfg,
@@ -45,7 +54,11 @@ fn main() -> Result<(), String> {
     drop(engine);
 
     let frames = frames.lock().unwrap();
-    println!("frames: {} ({:.1} fps)", frames.len(), frames.len() as f64 / secs as f64);
+    println!(
+        "frames: {} ({:.1} fps)",
+        frames.len(),
+        frames.len() as f64 / secs as f64
+    );
     if let Some(f) = frames.last() {
         let mut sorted = f.bins_db.clone();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());

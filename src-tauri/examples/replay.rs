@@ -39,7 +39,10 @@ fn main() -> Result<(), String> {
     let stderr = child.stderr.take().unwrap();
 
     let err_thread = std::thread::spawn(move || {
-        BufReader::new(stderr).lines().map_while(Result::ok).collect::<Vec<String>>()
+        BufReader::new(stderr)
+            .lines()
+            .map_while(Result::ok)
+            .collect::<Vec<String>>()
     });
     let out_thread = std::thread::spawn(move || {
         let mut v = Vec::new();
@@ -111,7 +114,11 @@ fn main() -> Result<(), String> {
     );
     println!("voice frames (VC/LDU): {}", count(" VC") + count("LDU"));
     println!("decoded audio: {:.2} s", pcm.len() as f64 / 4.0 / 8000.0);
-    for l in lines.iter().filter(|l| l.contains("Total") || l.contains("TGT=") || l.contains("Group")).take(12) {
+    for l in lines
+        .iter()
+        .filter(|l| l.contains("Total") || l.contains("TGT=") || l.contains("Group"))
+        .take(12)
+    {
         println!("  | {}", strip_ansi(l));
     }
 
