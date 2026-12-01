@@ -283,3 +283,14 @@ button:disabled { opacity: 0.5; cursor: default; }
 .ident b { font-weight: 500; color: var(--accent); }
 .ident-sub { color: var(--faint); font-size: 11px; margin-top: 2px; }
 .ident-fix { display: block; margin-top: 4px; color: var(--warn); text-decoration: none; font-size: 11px; }
+/* Saved channels */
+.ch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon.star { padding: 2px 5px; font-size: 13px; color: var(--faint); }
+.icon.star.on { color: #fbbf24; }
+.bank-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 0 2px; }
+.bank-head .link { text-decoration: none; color: var(--muted); font-size: 12px; }
+.save-form { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-bottom: 6px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; }
+.save-form input { font-size: 12px; padding: 4px 7px; }
+.save-actions { display: flex; gap: 6px; }
+.icon.add { padding: 2px 5px; font-size: 13px; }
+.icon.add:hover { color: var(--accent); }

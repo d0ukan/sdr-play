@@ -3,7 +3,9 @@ import { SettingsPanel, type SettingsSection } from "./components/SettingsPanel"
 import { LogView } from "./components/LogView";
 import { AprsView } from "./components/AprsView";
 import { ScanBar, type ScanState } from "./components/ScanBar";
-import { SidePanel, type FoundEntry, type HistoryEntry } from "./components/SidePanel";
+import { SidePanel, protoName, type FoundEntry, type HistoryEntry } from "./components/SidePanel";
+import { ChannelList } from "./components/ChannelList";
+import { DEFAULT_BANK, MEMORY_BAND, newId, type Channel } from "./lib/memory";
 import { bandById, customBand, CUSTOM_BAND } from "./lib/bands";
 import { DEFAULT_PROTOCOLS } from "./lib/protocols";
 import { Spectrum } from "./components/Spectrum";
@@ -12,6 +14,7 @@ import { Waterfall } from "./components/Waterfall";
 import { frameBus } from "./lib/frameBus";
 import * as ipc from "./lib/ipc";
 import { modeInfo } from "./lib/modes";
+import { formatMHz } from "./lib/format";
 import { usePersistent } from "./lib/persist";
 import { resetView, zoomAt } from "./lib/view";
 
@@ -102,6 +105,8 @@ export default function App() {
   const [undecoded, setUndecoded] = usePersistent<ipc.Undecoded>("scanUndecoded", "skip");
   const [skipCarriers, setSkipCarriers] = usePersistent("scanSkipCarriers", true);
   const [protocols, setProtocolsState] = usePersistent<ipc.Protocol[]>("protocols", DEFAULT_PROTOCOLS);
+  const [channels, setChannels] = usePersistent<Channel[]>("channels", []);
+  const [draft, setDraft] = useState<Channel | null>(null);
 
   vfoRef.current = vfoHz;
   scanStateRef.current = scanState;
@@ -343,8 +348,19 @@ export default function App() {
     }
   };
 
+  const memoryFreqs = [...new Set(channels.filter((c) => c.scan).map((c) => c.freqHz))];
+
   const startScan = async () => {
-    const band = bandId === CUSTOM_BAND ? customBand(customRange.start, customRange.end) : bandById(bandId);
+    let band;
+    if (bandId === MEMORY_BAND) {
+      if (memoryFreqs.length === 0) {
+        report("Taramaya katılmış kanal yok: Kanallar listesinde ★ işaretle.");
+        return;
+      }
+      band = { startHz: Math.min(...memoryFreqs), endHz: Math.max(...memoryFreqs), rasterHz: 12_500 };
+    } else {
+      band = bandId === CUSTOM_BAND ? customBand(customRange.start, customRange.end) : bandById(bandId);
+    }
     if (typeof band === "string") {
       report(band);
       return;
@@ -360,6 +376,7 @@ export default function App() {
         hangMs: 2000,
         skipCarriers,
         undecoded,
+        channels: bandId === MEMORY_BAND ? memoryFreqs : [],
       });
     } catch (e) {
       report(e);
@@ -383,6 +400,37 @@ export default function App() {
   const changeProtocols = (p: ipc.Protocol[]) => {
     setProtocolsState(p);
     whenRunning(() => ipc.setProtocols(p));
+  };
+
+  // Channel memory
+  const openDraft = (hz = vfoHz, name = "") =>
+    setDraft({
+      id: newId(),
+      name,
+      freqHz: hz,
+      mode,
+      protocols: mode === "digital" ? protocols : undefined,
+      bank: "",
+      scan: true,
+    });
+
+  const saveChannel = (c: Channel) => {
+    setChannels((list) => {
+      // Same frequency and mode: update the existing slot instead of duplicating it.
+      const i = list.findIndex((x) => x.freqHz === c.freqHz && x.mode === c.mode);
+      if (i < 0) return [...list, c];
+      const next = [...list];
+      next[i] = { ...c, id: list[i].id };
+      return next;
+    });
+    setDraft(null);
+    setMessage(`Kanal kaydedildi: ${c.name || formatMHz(c.freqHz, 4) + " MHz"} (${c.bank || DEFAULT_BANK})`);
+  };
+
+  const recall = (c: Channel) => {
+    if (c.mode !== mode) changeMode(c.mode);
+    if (c.mode === "digital" && c.protocols?.length) changeProtocols(c.protocols);
+    tune(c.freqHz);
   };
 
   const changeThreshold = (db: number) => {
@@ -442,6 +490,9 @@ export default function App() {
         break;
       case "record":
         if (running) toggleRecording();
+        break;
+      case "save_channel":
+        openDraft();
         break;
       case "export_csv":
         exportLog();
@@ -637,6 +688,21 @@ export default function App() {
           protocols={protocols}
           onProtocols={changeProtocols}
           ident={ident}
+          onSaveFound={(f) => openDraft(f.freqHz, f.protocol ? protoName(f.protocol) : "")}
+          channels={
+            <ChannelList
+              channels={channels}
+              vfoHz={vfoHz}
+              draft={draft}
+              onDraft={(c) => (c ? openDraft() : setDraft(null))}
+              onSave={saveChannel}
+              onRecall={recall}
+              onDelete={(id) => setChannels((l) => l.filter((c) => c.id !== id))}
+              onScanToggle={(ids, on) =>
+                setChannels((l) => l.map((c) => (ids.includes(c.id) ? { ...c, scan: on } : c)))
+              }
+            />
+          }
         />
       </div>
       <ScanBar
@@ -645,6 +711,7 @@ export default function App() {
         onBand={setBandId}
         threshold={scanThreshold}
         onThreshold={changeThreshold}
+        memoryCount={memoryFreqs.length}
         customStart={customRange.start}
         customEnd={customRange.end}
         onCustom={(start, end) => setCustomRange({ start, end })}

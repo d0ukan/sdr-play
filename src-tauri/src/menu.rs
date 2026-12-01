@@ -10,6 +10,11 @@ type Item = (&'static str, &'static str, Option<&'static str>);
 const FILE: &[Item] = &[
     ("start", "Başlat / durdur", Some("F5")),
     ("record", "Ham sinyal kaydı başlat / durdur", None),
+    (
+        "save_channel",
+        "Frekansı kanal olarak kaydet",
+        Some("CmdOrCtrl+S"),
+    ),
     ("-", "", None),
     (
         "export_csv",

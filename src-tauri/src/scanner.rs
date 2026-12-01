@@ -30,6 +30,10 @@ pub struct ScanConfig {
     /// Digital mode: what to do with a held channel that never decodes.
     #[serde(default)]
     pub undecoded: Undecoded,
+    /// Memory scan: only these frequencies (start/end/raster then only set the
+    /// noise-floor grid). Empty = scan the whole band.
+    #[serde(default)]
+    pub channels: Vec<u32>,
 }
 
 fn yes() -> bool {
@@ -80,6 +84,9 @@ pub fn occupied_width(
 /// Hop center frequencies covering `[start, end]`. Centers sit half a raster off the
 /// channel grid so the DC spike always falls between two channels.
 pub fn hop_centers(cfg: &ScanConfig, sample_rate: u32) -> Vec<u32> {
+    if !cfg.channels.is_empty() {
+        return channel_hops(&cfg.channels, sample_rate);
+    }
     let span = 2.0 * USABLE_HALF * sample_rate as f64;
     let raster = cfg.raster_hz.max(1) as f64;
     // Hop spacing is a whole number of channels so the grid offset stays constant.
@@ -97,6 +104,42 @@ pub fn hop_centers(cfg: &ScanConfig, sample_rate: u32) -> Vec<u32> {
         c += step;
     }
     centers
+}
+
+/// Hops covering a list of channels: as many channels per hop as fit in the usable
+/// span, none of them on the DC spike.
+fn channel_hops(channels: &[u32], sample_rate: u32) -> Vec<u32> {
+    let half = USABLE_HALF * sample_rate as f64;
+    let mut sorted: Vec<u32> = channels.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut hops = Vec::new();
+    let mut i = 0;
+    while i < sorted.len() {
+        let first = sorted[i] as f64;
+        // Place the hop so the first channel sits near its lower usable edge.
+        let mut c = first + half - 20_000.0;
+        let covered = |c: f64| {
+            sorted[i..]
+                .iter()
+                .take_while(|&&f| (f as f64) <= c + half)
+                .count()
+        };
+        // Nudge the center off any channel it would put on DC.
+        for _ in 0..40 {
+            let n = covered(c);
+            if !sorted[i..i + n]
+                .iter()
+                .any(|&f| (f as f64 - c).abs() < DC_GUARD_HZ * 2.0)
+            {
+                break;
+            }
+            c -= 5_000.0;
+        }
+        hops.push(c.round() as u32);
+        i += covered(c).max(1);
+    }
+    hops
 }
 
 /// One active channel found in a hop.
@@ -177,21 +220,12 @@ fn channel_levels(
     let lo_edge = center_hz as f64 - USABLE_HALF * sample_rate as f64;
     let hi_edge = center_hz as f64 + USABLE_HALF * sample_rate as f64;
     let raster = cfg.raster_hz.max(1) as f64;
-
-    // Channel grid inside both the band and this hop's usable span.
-    let first = ((lo_edge.max(cfg.start_hz as f64) - cfg.start_hz as f64) / raster).ceil();
-    let mut levels: Vec<(u32, f32)> = Vec::new();
-    let mut k = first;
-    loop {
-        let f = cfg.start_hz as f64 + k * raster;
-        if f > hi_edge || f > cfg.end_hz as f64 {
-            break;
-        }
-        // Mean linear power of the bins within the channel, skipping DC.
+    let base = ((lo_edge - (center_hz as f64 - sample_rate as f64 / 2.0)) / bin_hz) as isize;
+    // Mean linear power of the bins within the channel at `f`, skipping DC.
+    let level = |f: f64| -> Option<f32> {
         let (mut sum, mut cnt) = (0f64, 0usize);
         let a = ((f - channel_bw_hz / 2.0 - lo_edge) / bin_hz) as isize;
         let b = ((f + channel_bw_hz / 2.0 - lo_edge) / bin_hz) as isize;
-        let base = ((lo_edge - (center_hz as f64 - sample_rate as f64 / 2.0)) / bin_hz) as isize;
         for i in a..=b {
             let idx = base + i;
             if idx < 0 || idx as usize >= n {
@@ -204,8 +238,45 @@ fn channel_levels(
             sum += 10f64.powf(bins_db[idx as usize] as f64 / 10.0);
             cnt += 1;
         }
-        if cnt > 0 {
-            levels.push((f.round() as u32, (10.0 * (sum / cnt as f64).log10()) as f32));
+        (cnt > 0).then(|| (10.0 * (sum / cnt as f64).log10()) as f32)
+    };
+
+    if !cfg.channels.is_empty() {
+        // Memory scan: the floor comes from a grid over the whole hop, the levels
+        // only from the listed channels inside it.
+        let mut grid = Vec::new();
+        let mut f = lo_edge;
+        while f <= hi_edge {
+            if let Some(l) = level(f) {
+                grid.push(l);
+            }
+            f += raster;
+        }
+        if grid.is_empty() {
+            return (f32::NAN, Vec::new());
+        }
+        grid.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let floor = grid[grid.len() / 2];
+        let levels = cfg
+            .channels
+            .iter()
+            .filter(|&&f| f as f64 >= lo_edge && f as f64 <= hi_edge)
+            .filter_map(|&f| level(f as f64).map(|l| (f, l)))
+            .collect();
+        return (floor, levels);
+    }
+
+    // Channel grid inside both the band and this hop's usable span.
+    let first = ((lo_edge.max(cfg.start_hz as f64) - cfg.start_hz as f64) / raster).ceil();
+    let mut levels: Vec<(u32, f32)> = Vec::new();
+    let mut k = first;
+    loop {
+        let f = cfg.start_hz as f64 + k * raster;
+        if f > hi_edge || f > cfg.end_hz as f64 {
+            break;
+        }
+        if let Some(l) = level(f) {
+            levels.push((f.round() as u32, l));
         }
         k += 1.0;
     }
@@ -231,7 +302,46 @@ mod tests {
             hang_ms: 2000,
             skip_carriers: true,
             undecoded: Undecoded::Skip,
+            channels: Vec::new(),
         }
+    }
+
+    #[test]
+    fn memory_scan_hops_and_detects_only_listed_channels() {
+        let mut c = cfg();
+        c.channels = vec![433_500_000, 433_600_000, 446_006_250, 159_881_250];
+        let rate = 2_400_000;
+        let hops = hop_centers(&c, rate);
+        let half = USABLE_HALF * rate as f64;
+        assert_eq!(hops.len(), 3, "{hops:?}");
+        for &f in &c.channels {
+            assert!(
+                hops.iter().any(|&h| {
+                    let d = (f as f64 - h as f64).abs();
+                    d <= half && d >= DC_GUARD_HZ
+                }),
+                "{f} not covered by {hops:?}"
+            );
+        }
+        // Signals at a listed and an unlisted channel; only the listed one is a hit.
+        let center = hops
+            .iter()
+            .copied()
+            .find(|&h| (h as f64 - 433_500_000.0).abs() < half)
+            .unwrap();
+        let n = 8192;
+        let bin_hz = rate as f64 / n as f64;
+        let mut bins = vec![-80.0f32; n];
+        for (i, b) in bins.iter_mut().enumerate() {
+            let f = center as f64 - rate as f64 / 2.0 + i as f64 * bin_hz;
+            if (f - 433_500_000.0).abs() < 4_000.0 || (f - 433_800_000.0).abs() < 4_000.0 {
+                *b = -40.0;
+            }
+        }
+        let (floor, hits) = detect(&bins, center, rate, &c, 8_000.0, |_| false);
+        assert!((floor + 80.0).abs() < 0.5, "floor {floor}");
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].freq_hz, 433_500_000);
     }
 
     #[test]

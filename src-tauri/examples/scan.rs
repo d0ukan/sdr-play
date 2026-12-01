@@ -68,6 +68,7 @@ fn main() -> Result<(), String> {
         hang_ms: 2000,
         skip_carriers: true,
         undecoded: Default::default(),
+        channels: Vec::new(),
     }))?;
     std::thread::sleep(Duration::from_secs(secs));
     Ok(())

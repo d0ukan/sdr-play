@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BANDS, CUSTOM_BAND } from "../lib/bands";
 import { formatMHz } from "../lib/format";
+import { MEMORY_BAND } from "../lib/memory";
 
 export type ScanState = "off" | "sweeping" | "holding";
 
@@ -19,6 +20,8 @@ interface Props {
   onSkip: () => void;
   threshold: number;
   onThreshold: (db: number) => void;
+  /** Saved channels marked for scanning. */
+  memoryCount: number;
 }
 
 /** Bottom bar: pick a band, start/stop scanning, see what the scanner is doing. */
@@ -32,6 +35,7 @@ export function ScanBar(p: Props) {
           <option key={b.id} value={b.id}>{b.label}</option>
         ))}
         <option value={CUSTOM_BAND}>Özel aralık…</option>
+        <option value={MEMORY_BAND}>Kayıtlı kanallar ★ ({p.memoryCount})</option>
       </select>
       {p.bandId === CUSTOM_BAND && (
         <span className="range">

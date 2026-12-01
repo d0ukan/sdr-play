@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { CallInfo, Mode, QualityInfo } from "../lib/ipc";
 import { frameBus } from "../lib/frameBus";
 import { formatMHz } from "../lib/format";
@@ -53,6 +53,9 @@ interface Props {
   protocols: Protocol[];
   onProtocols: (p: Protocol[]) => void;
   ident: SignalIdent | null;
+  /** Saved-channels section. */
+  channels: ReactNode;
+  onSaveFound: (f: FoundEntry) => void;
 }
 
 const pct = (db: number) => Math.min(100, Math.max(0, ((db - METER_MIN) / (METER_MAX - METER_MIN)) * 100));
@@ -125,6 +128,8 @@ export function SidePanel({
   protocols,
   onProtocols,
   ident,
+  channels,
+  onSaveFound,
 }: Props) {
   // Sample the frame bus at ~8 Hz; enough for a readable meter without re-rendering at 25 fps.
   const [level, setLevel] = useState<{ db: number; open: boolean } | null>(null);
@@ -183,6 +188,8 @@ export function SidePanel({
           ))}
       </section>
 
+      {channels}
+
       {digital && (
         <section>
           <div className="section-title">Son çağrılar</div>
@@ -220,6 +227,9 @@ export function SidePanel({
                   {f.encrypted && <span className="enc" title="Şifreli yayın: ses çözülemez"> 🔒 şifreli</span>}
                 </span>
                 <span className="muted found-meta">+{f.maxDb.toFixed(0)} dB · {f.count}× · {ago(f.lastSeen)}</span>
+              </button>
+              <button className="icon add" onClick={() => onSaveFound(f)} title="Kanal olarak kaydet">
+                ＋
               </button>
               <button className="icon lock" onClick={() => onLockout(f.freqHz)} title="Kilitle: tarama bu frekansta durmasın">
                 ⊘

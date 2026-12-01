@@ -125,6 +125,8 @@ export interface ScanConfig {
   skipCarriers: boolean;
   /** Digital mode: what to do with a channel that never decodes. */
   undecoded: Undecoded;
+  /** Memory scan: only these frequencies. */
+  channels?: number[];
 }
 
 export type Undecoded = "skip" | "session" | "lock";
