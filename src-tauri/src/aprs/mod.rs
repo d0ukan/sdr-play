@@ -34,7 +34,11 @@ pub struct Receiver {
 
 impl Receiver {
     pub fn new(sample_rate: u32) -> Self {
-        Self { demod: Demodulator::new(sample_rate), frames: Vec::new(), recent: Default::default() }
+        Self {
+            demod: Demodulator::new(sample_rate),
+            frames: Vec::new(),
+            recent: Default::default(),
+        }
     }
 
     pub fn process(&mut self, audio: &[f32], freq_hz: u32, mut on_packet: impl FnMut(AprsPacket)) {
@@ -42,8 +46,11 @@ impl Receiver {
         self.demod.process(audio, &mut self.frames);
         let now = std::time::Instant::now();
         for raw in self.frames.drain(..) {
-            let Some(f) = ax25::decode(&raw) else { continue };
-            self.recent.retain(|_, t| now.duration_since(*t) < DUP_WINDOW);
+            let Some(f) = ax25::decode(&raw) else {
+                continue;
+            };
+            self.recent
+                .retain(|_, t| now.duration_since(*t) < DUP_WINDOW);
             let key = (f.source.clone(), f.info.clone());
             if self.recent.insert(key, now).is_some() {
                 continue;
@@ -109,8 +116,16 @@ impl Tone {
         self.pos = (self.pos + 1) % self.i.len();
         let amp = ((self.si * self.si + self.sq * self.sq) as f32).sqrt();
         // AGC: track the tone's on/off levels and map them to roughly -0.5..0.5.
-        self.peak = if amp > self.peak { amp } else { self.peak + 0.0002 * (amp - self.peak) };
-        self.valley = if amp < self.valley { amp } else { self.valley + 0.0002 * (amp - self.valley) };
+        self.peak = if amp > self.peak {
+            amp
+        } else {
+            self.peak + 0.0002 * (amp - self.peak)
+        };
+        self.valley = if amp < self.valley {
+            amp
+        } else {
+            self.valley + 0.0002 * (amp - self.valley)
+        };
         let span = (self.peak - self.valley).max(1e-9);
         (amp - 0.5 * (self.peak + self.valley)) / span
     }
@@ -195,8 +210,15 @@ fn bandpass(taps: usize, lo: f32, hi: f32) -> Vec<f32> {
     (0..taps)
         .map(|i| {
             let n = i as f32 - m / 2.0;
-            let sinc = |f: f32| if n == 0.0 { 2.0 * f } else { (2.0 * PI * f * n).sin() / (PI * n) };
-            let w = 0.42 - 0.5 * (2.0 * PI * i as f32 / m).cos() + 0.08 * (4.0 * PI * i as f32 / m).cos();
+            let sinc = |f: f32| {
+                if n == 0.0 {
+                    2.0 * f
+                } else {
+                    (2.0 * PI * f * n).sin() / (PI * n)
+                }
+            };
+            let w = 0.42 - 0.5 * (2.0 * PI * i as f32 / m).cos()
+                + 0.08 * (4.0 * PI * i as f32 / m).cos();
             (sinc(hi) - sinc(lo)) * w
         })
         .collect()
@@ -229,7 +251,13 @@ mod tests {
             while (out.len() as f32) < t {
                 let f = if level { SPACE_HZ } else { MARK_HZ };
                 phase += 2.0 * PI * f / rate;
-                let amp = if preemph && level { 1.0 } else if preemph { 0.5 } else { 1.0 };
+                let amp = if preemph && level {
+                    1.0
+                } else if preemph {
+                    0.5
+                } else {
+                    1.0
+                };
                 out.push(0.4 * amp * phase.sin());
             }
         }
@@ -238,7 +266,12 @@ mod tests {
 
     #[test]
     fn decodes_synthetic_packet() {
-        let frame = ax25::encode_ui("TA1ABC-9", "APRS", &["WIDE1-1"], b"!4100.00N/02900.00E>test");
+        let frame = ax25::encode_ui(
+            "TA1ABC-9",
+            "APRS",
+            &["WIDE1-1"],
+            b"!4100.00N/02900.00E>test",
+        );
         for preemph in [false, true] {
             let mut audio = vec![0.0; 2000];
             audio.extend(modulate(&frame, 48_000.0, preemph));

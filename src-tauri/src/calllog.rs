@@ -267,8 +267,16 @@ impl CallLog {
                 args.push(Value::Text(format!("%{text}%")));
             }
         }
-        let sql = if conds.is_empty() { String::new() } else { format!("WHERE {}", conds.join(" AND ")) };
-        let limit = if f.limit == 0 { 500 } else { f.limit.min(10_000) };
+        let sql = if conds.is_empty() {
+            String::new()
+        } else {
+            format!("WHERE {}", conds.join(" AND "))
+        };
+        let limit = if f.limit == 0 {
+            500
+        } else {
+            f.limit.min(10_000)
+        };
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn
             .prepare(&format!(

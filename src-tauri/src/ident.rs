@@ -11,14 +11,16 @@ use std::f32::consts::PI;
 /// Rate the analysis runs at after channel filtering.
 const RATE: f32 = 48_000.0;
 /// FSK symbol rates worth testing (radio systems in use).
-const FSK_RATES: [f32; 8] = [512.0, 1200.0, 2400.0, 3600.0, 4800.0, 6000.0, 9600.0, 2000.0];
+const FSK_RATES: [f32; 8] = [
+    512.0, 1200.0, 2400.0, 3600.0, 4800.0, 6000.0, 9600.0, 2000.0,
+];
 /// PSK symbol rates: P25 LSM/CQPSK, P25 Phase 2 TDMA, TETRA.
 const PSK_RATES: [f32; 3] = [4800.0, 6000.0, 18_000.0];
 const CTCSS: [f32; 50] = [
-    67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2, 110.9, 114.8,
-    118.8, 123.0, 127.3, 131.8, 136.5, 141.3, 146.2, 150.0, 151.4, 156.7, 159.8, 162.2, 165.5, 167.9, 171.3,
-    173.8, 177.3, 179.9, 183.5, 186.2, 189.9, 192.8, 196.6, 199.5, 203.5, 206.5, 210.7, 218.1, 225.7, 229.1,
-    233.6, 241.8, 250.3,
+    67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2,
+    110.9, 114.8, 118.8, 123.0, 127.3, 131.8, 136.5, 141.3, 146.2, 150.0, 151.4, 156.7, 159.8,
+    162.2, 165.5, 167.9, 171.3, 173.8, 177.3, 179.9, 183.5, 186.2, 189.9, 192.8, 196.6, 199.5,
+    203.5, 206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3,
 ];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -85,7 +87,12 @@ pub struct Analyzer {
 impl Analyzer {
     /// `seconds` of signal per analysis.
     pub fn new(if_rate: u32, seconds: f32) -> Self {
-        Self { if_rate: if_rate as f32, buf: Vec::new(), need: (if_rate as f32 * seconds) as usize, recent: Vec::new() }
+        Self {
+            if_rate: if_rate as f32,
+            buf: Vec::new(),
+            need: (if_rate as f32 * seconds) as usize,
+            recent: Vec::new(),
+        }
     }
 
     /// Forget collected samples (after a retune).
@@ -110,7 +117,12 @@ impl Analyzer {
             self.recent.remove(0);
         }
         let votes = |l: &str| self.recent.iter().filter(|x| x.label == l).count();
-        let best = self.recent.iter().rev().max_by_key(|x| votes(&x.label)).cloned();
+        let best = self
+            .recent
+            .iter()
+            .rev()
+            .max_by_key(|x| votes(&x.label))
+            .cloned();
         best
     }
 }
@@ -137,9 +149,13 @@ pub fn analyze(iq: &[Complex32], if_rate: f32) -> Ident {
     if on_len < (RATE * 0.05) as usize {
         return Ident::none(snr, bw);
     }
-    let env: Vec<f32> = segs.iter().flat_map(|(_, v)| v.iter().map(|s| s.norm())).collect();
+    let env: Vec<f32> = segs
+        .iter()
+        .flat_map(|(_, v)| v.iter().map(|s| s.norm()))
+        .collect();
     let mean = env.iter().sum::<f32>() / env.len() as f32;
-    let cv = (env.iter().map(|a| (a - mean).powi(2)).sum::<f32>() / env.len() as f32).sqrt() / mean.max(1e-12);
+    let cv = (env.iter().map(|a| (a - mean).powi(2)).sum::<f32>() / env.len() as f32).sqrt()
+        / mean.max(1e-12);
 
     let mut id = Ident::none(snr, bw);
     id.tdma = tdma;
@@ -152,7 +168,10 @@ pub fn analyze(iq: &[Complex32], if_rate: f32) -> Ident {
     for (start, v) in &segs {
         let first = f.len();
         for (i, w) in v.windows(2).enumerate() {
-            f.push((start + i + 1, (w[1] * w[0].conj()).arg() * RATE / (2.0 * PI)));
+            f.push((
+                start + i + 1,
+                (w[1] * w[0].conj()).arg() * RATE / (2.0 * PI),
+            ));
         }
         for k in first + 1..f.len() {
             g.push((f[k].0, (f[k].1 - f[k - 1].1).powi(2)));
@@ -174,7 +193,11 @@ pub fn analyze(iq: &[Complex32], if_rate: f32) -> Ident {
     if cv > 0.22 {
         let pw: Vec<(usize, f32)> = segs
             .iter()
-            .flat_map(|(start, v)| v.iter().enumerate().map(move |(i, s)| (start + i, s.norm_sqr())))
+            .flat_map(|(start, v)| {
+                v.iter()
+                    .enumerate()
+                    .map(move |(i, s)| (start + i, s.norm_sqr()))
+            })
             .collect();
         if let Some((rate, score)) = best_rate(&pw, &PSK_RATES) {
             if score > 0.08 {
@@ -217,7 +240,11 @@ pub fn analyze(iq: &[Complex32], if_rate: f32) -> Ident {
     }
     id.family = "fm".into();
     id.deviation_hz = Some(dev);
-    id.label = if bw > 60_000.0 { "GeniÅŸ FM (yayÄ±n)".into() } else { "Analog FM".into() };
+    id.label = if bw > 60_000.0 {
+        "GeniÅŸ FM (yayÄ±n)".into()
+    } else {
+        "Analog FM".into()
+    };
     id.ctcss_hz = ctcss(&fv);
     let tone = |hz: f32| goertzel(&fv, hz);
     let total = fv.iter().map(|v| v * v).sum::<f32>().max(1e-12);
@@ -240,16 +267,26 @@ pub fn diagnose(iq: &[Complex32], if_rate: f32) -> String {
     dec.process(iq, &mut x);
     let x = &x[64.min(x.len())..];
     let (segs, tdma) = bursts(x);
-    let lens: Vec<usize> = segs.iter().map(|s| s.1.len() * 1000 / RATE as usize).collect();
-    let env: Vec<f32> = segs.iter().flat_map(|(_, v)| v.iter().map(|s| s.norm())).collect();
+    let lens: Vec<usize> = segs
+        .iter()
+        .map(|s| s.1.len() * 1000 / RATE as usize)
+        .collect();
+    let env: Vec<f32> = segs
+        .iter()
+        .flat_map(|(_, v)| v.iter().map(|s| s.norm()))
+        .collect();
     let mean = env.iter().sum::<f32>() / env.len().max(1) as f32;
-    let cv = (env.iter().map(|a| (a - mean).powi(2)).sum::<f32>() / env.len().max(1) as f32).sqrt() / mean.max(1e-12);
+    let cv = (env.iter().map(|a| (a - mean).powi(2)).sum::<f32>() / env.len().max(1) as f32).sqrt()
+        / mean.max(1e-12);
     let mut f: Vec<(usize, f32)> = Vec::new();
     let mut g: Vec<(usize, f32)> = Vec::new();
     for (start, v) in &segs {
         let first = f.len();
         for (i, w) in v.windows(2).enumerate() {
-            f.push((start + i + 1, (w[1] * w[0].conj()).arg() * RATE / (2.0 * PI)));
+            f.push((
+                start + i + 1,
+                (w[1] * w[0].conj()).arg() * RATE / (2.0 * PI),
+            ));
         }
         for k in first + 1..f.len() {
             g.push((f[k].0, (f[k].1 - f[k - 1].1).powi(2)));
@@ -257,15 +294,29 @@ pub fn diagnose(iq: &[Complex32], if_rate: f32) -> String {
     }
     let off = median(&f.iter().map(|p| p.1).collect::<Vec<_>>());
     f.iter_mut().for_each(|p| p.1 -= off);
-    let mut rates: Vec<f32> = vec![1200.0, 2000.0, 2400.0, 3200.0, 3600.0, 4000.0, 4800.0, 6000.0, 7200.0, 8000.0, 9600.0, 12000.0, 16000.0, 18000.0];
+    let mut rates: Vec<f32> = vec![
+        1200.0, 2000.0, 2400.0, 3200.0, 3600.0, 4000.0, 4800.0, 6000.0, 7200.0, 8000.0, 9600.0,
+        12000.0, 16000.0, 18000.0,
+    ];
     rates.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let score = |series: &[(usize, f32)], r: f32| best_rate(series, &[r]).map(|x| x.1).unwrap_or(0.0);
-    let fsk: Vec<String> = rates.iter().map(|&r| format!("{}:{:.2}", r, score(&g, r))).collect();
+    let score =
+        |series: &[(usize, f32)], r: f32| best_rate(series, &[r]).map(|x| x.1).unwrap_or(0.0);
+    let fsk: Vec<String> = rates
+        .iter()
+        .map(|&r| format!("{}:{:.2}", r, score(&g, r)))
+        .collect();
     let pw: Vec<(usize, f32)> = segs
         .iter()
-        .flat_map(|(start, v)| v.iter().enumerate().map(move |(i, s)| (start + i, s.norm_sqr())))
+        .flat_map(|(start, v)| {
+            v.iter()
+                .enumerate()
+                .map(move |(i, s)| (start + i, s.norm_sqr()))
+        })
         .collect();
-    let psk: Vec<String> = rates.iter().map(|&r| format!("{}:{:.2}", r, score(&pw, r))).collect();
+    let psk: Vec<String> = rates
+        .iter()
+        .map(|&r| format!("{}:{:.2}", r, score(&pw, r)))
+        .collect();
     // Histogram of frequency at symbol centres for 4800 sym/s.
     let ph = rate_phase(&g, 4800.0);
     let smp = sample_symbols(&f, RATE / 4800.0, ph);
@@ -321,7 +372,9 @@ fn fsk_fit(f: &[(usize, f32)]) -> Option<FskFit> {
                 // 4FSK levels are evenly spaced (-3, -1, +1, +3); a slower 2FSK sampled
                 // too fast shows two outer levels plus transition values near the middle.
                 let gaps: Vec<f32> = c.windows(2).map(|w| w[1] - w[0]).collect();
-                let (gmin, gmax) = gaps.iter().fold((f32::MAX, 0f32), |(a, b), g| (a.min(*g), b.max(*g)));
+                let (gmin, gmax) = gaps
+                    .iter()
+                    .fold((f32::MAX, 0f32), |(a, b), g| (a.min(*g), b.max(*g)));
                 if levels == 4 && gmax > 1.6 * gmin {
                     continue;
                 }
@@ -336,14 +389,24 @@ fn fsk_fit(f: &[(usize, f32)]) -> Option<FskFit> {
         }
         // Sharp at one phase, smeared at another: real symbols at this rate.
         if sharpest.0 < SHARP && worst > sharpest.0 * 1.6 {
-            fits.push((sharpest.0, FskFit { rate, levels: sharpest.1, deviation: sharpest.2 }));
+            fits.push((
+                sharpest.0,
+                FskFit {
+                    rate,
+                    levels: sharpest.1,
+                    deviation: sharpest.2,
+                },
+            ));
         }
     }
     // The true rate gives the sharpest levels. Sub-multiples are about as sharp (every
     // k-th symbol) and win ties toward the true, higher rate; a too-high rate that only
     // passes on interpolated ramp values is clearly less sharp.
     let min = fits.iter().map(|f| f.0).fold(f32::MAX, f32::min);
-    fits.into_iter().filter(|f| f.0 <= min * 1.3).map(|f| f.1).max_by(|a, b| a.rate.partial_cmp(&b.rate).unwrap())
+    fits.into_iter()
+        .filter(|f| f.0 <= min * 1.3)
+        .map(|f| f.1)
+        .max_by(|a, b| a.rate.partial_cmp(&b.rate).unwrap())
 }
 
 /// Frequency at sample index `phase + n * sps` (samples between bursts are skipped).
@@ -365,14 +428,21 @@ fn kmeans1(v: &[f32], k: usize) -> (Vec<f32>, f32) {
     // Start evenly spread over the range: symbol use can be very uneven (idle
     // patterns), and quantile starts would then pile up inside one busy level.
     let (lo, hi) = (percentile(v, 0.02), percentile(v, 0.98));
-    let mut c: Vec<f32> = (0..k).map(|i| lo + (hi - lo) * i as f32 / (k - 1).max(1) as f32).collect();
+    let mut c: Vec<f32> = (0..k)
+        .map(|i| lo + (hi - lo) * i as f32 / (k - 1).max(1) as f32)
+        .collect();
     let mut sigma = 0.0;
     for _ in 0..12 {
         let mut sum = vec![0f32; k];
         let mut n = vec![0usize; k];
         let mut sq = 0f32;
         for &x in v {
-            let (j, d) = c.iter().enumerate().map(|(j, cj)| (j, (x - cj).abs())).min_by(|a, b| a.1.partial_cmp(&b.1).unwrap()).unwrap();
+            let (j, d) = c
+                .iter()
+                .enumerate()
+                .map(|(j, cj)| (j, (x - cj).abs()))
+                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+                .unwrap();
             sum[j] += x;
             n[j] += 1;
             sq += d * d;
@@ -392,7 +462,10 @@ fn name_fsk(levels: u8, rate: f32, dev: f32, tdma: bool, bw: f32) -> (String, St
     let s = |a: &str, b: &str| (a.to_string(), b.to_string());
     match (levels, rate as u32) {
         (4, 4800) if tdma => s("DMR", "4FSK 4800, zaman dilimli (TDMA)"),
-        (4, 4800) if dev < 2_200.0 => s("DMR veya P25 Faz 1", "4FSK 4800, sÃ¼rekli yayÄ±n (rÃ¶le/baz olabilir)"),
+        (4, 4800) if dev < 2_200.0 => s(
+            "DMR veya P25 Faz 1",
+            "4FSK 4800, sÃ¼rekli yayÄ±n (rÃ¶le/baz olabilir)",
+        ),
         (4, 4800) => s("NXDN96, YSF veya M17", "4FSK 4800, geniÅŸ sapma"),
         (4, 2400) => s("NXDN48 veya dPMR", "4FSK 2400, 6.25 kHz kanal"),
         (4, 6000) => s("P25 Faz 2 (telsiz)", "H-CPM 6000"),
@@ -414,7 +487,9 @@ fn bandwidth(iq: &[Complex32], rate: f32) -> (f32, f32, f32) {
         return (0.0, 0.0, 0.0);
     }
     let fft = FftPlanner::new().plan_fft_forward(N);
-    let win: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / N as f32).cos()).collect();
+    let win: Vec<f32> = (0..N)
+        .map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / N as f32).cos())
+        .collect();
     let mut acc = vec![0f32; N];
     let mut buf = vec![Complex32::new(0.0, 0.0); N];
     let mut count = 0;
@@ -430,16 +505,22 @@ fn bandwidth(iq: &[Complex32], rate: f32) -> (f32, f32, f32) {
     }
     let bin_hz = rate / N as f32;
     // Index by signed frequency: k=0 is DC.
-    let at = |hz: f32| acc[((hz / bin_hz).round() as i64).rem_euclid(N as i64) as usize] / count as f32;
+    let at =
+        |hz: f32| acc[((hz / bin_hz).round() as i64).rem_euclid(N as i64) as usize] / count as f32;
     let span = (20_000.0 / bin_hz) as i64;
     let outer: Vec<f32> = (0..N as i64)
         .map(|k| if k < N as i64 / 2 { k } else { k - N as i64 })
-        .filter(|k| k.unsigned_abs() as f32 * bin_hz > 45_000.0 && (k.unsigned_abs() as f32 * bin_hz) < rate * 0.42)
+        .filter(|k| {
+            k.unsigned_abs() as f32 * bin_hz > 45_000.0
+                && (k.unsigned_abs() as f32 * bin_hz) < rate * 0.42
+        })
         .map(|k| acc[k.rem_euclid(N as i64) as usize] / count as f32)
         .collect();
     let floor = median(&outer).max(1e-20);
     // Signal power profile around DC (the VFO; the SDR's own DC spike is far away).
-    let near: Vec<(f32, f32)> = (-span..=span).map(|k| (k as f32 * bin_hz, at(k as f32 * bin_hz))).collect();
+    let near: Vec<(f32, f32)> = (-span..=span)
+        .map(|k| (k as f32 * bin_hz, at(k as f32 * bin_hz)))
+        .collect();
     let peak = near.iter().map(|p| p.1).fold(0.0, f32::max);
     let in_band: f32 = near.iter().map(|p| (p.1 - floor).max(0.0)).sum();
     let snr = 10.0 * (peak / floor).log10();
@@ -460,14 +541,21 @@ fn bandwidth(iq: &[Complex32], rate: f32) -> (f32, f32, f32) {
             hi -= 1;
         }
     }
-    (near[hi].0 - near[lo].0, snr, 0.5 * (near[hi].0 + near[lo].0))
+    (
+        near[hi].0 - near[lo].0,
+        snr,
+        0.5 * (near[hi].0 + near[lo].0),
+    )
 }
 
 /// Contiguous stretches where the signal is on (start index, samples), without the
 /// ramp-up/down edges of each burst; reports slot-like bursts (TDMA).
 fn bursts(x: &[Complex32]) -> (Vec<(usize, Vec<Complex32>)>, bool) {
     let w = (RATE * 0.0025) as usize; // 2.5 ms
-    let pw: Vec<f32> = x.chunks(w).map(|c| c.iter().map(|s| s.norm_sqr()).sum::<f32>() / c.len() as f32).collect();
+    let pw: Vec<f32> = x
+        .chunks(w)
+        .map(|c| c.iter().map(|s| s.norm_sqr()).sum::<f32>() / c.len() as f32)
+        .collect();
     let top = percentile(&pw, 0.9);
     let on: Vec<bool> = pw.iter().map(|p| *p > top * 0.25).collect();
     let mut segs: Vec<(usize, Vec<Complex32>)> = Vec::new();
@@ -475,7 +563,9 @@ fn bursts(x: &[Complex32]) -> (Vec<(usize, Vec<Complex32>)>, bool) {
     for (i, c) in x.chunks(w).enumerate() {
         let inside = on[i] && i > 0 && on[i - 1] && on.get(i + 1).copied().unwrap_or(true);
         if inside {
-            cur.get_or_insert_with(|| (i * w, Vec::new())).1.extend_from_slice(c);
+            cur.get_or_insert_with(|| (i * w, Vec::new()))
+                .1
+                .extend_from_slice(c);
         } else if let Some(sg) = cur.take() {
             segs.push(sg);
         }
@@ -493,7 +583,11 @@ fn bursts(x: &[Complex32]) -> (Vec<(usize, Vec<Complex32>)>, bool) {
         }
     }
     let duty = on.iter().filter(|o| **o).count() as f32 / on.len().max(1) as f32;
-    let typical = if runs.is_empty() { 0.0 } else { median(&runs.iter().map(|&r| r as f32).collect::<Vec<_>>()) * 2.5 };
+    let typical = if runs.is_empty() {
+        0.0
+    } else {
+        median(&runs.iter().map(|&r| r as f32).collect::<Vec<_>>()) * 2.5
+    };
     // DMR: ~27.5 ms bursts in a 60 ms frame.
     let tdma = runs.len() >= 4 && (0.25..0.75).contains(&duty) && (18.0..40.0).contains(&typical);
     (segs, tdma)
@@ -565,7 +659,10 @@ fn ctcss(f: &[f32]) -> Option<f32> {
         }
         2.0 * (re * re + im * im) / low.len() as f32
     };
-    let (best, p) = CTCSS.iter().map(|&t| (t, g(t))).max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())?;
+    let (best, p) = CTCSS
+        .iter()
+        .map(|&t| (t, g(t)))
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())?;
     (p / power > 0.5).then_some(best)
 }
 
@@ -632,7 +729,11 @@ mod tests {
             .enumerate()
             .map(|(n, &fr)| {
                 ph += 2.0 * PI * fr / IF;
-                let s = if gate(n) { Complex32::from_polar(1.0, ph) } else { Complex32::new(0.0, 0.0) };
+                let s = if gate(n) {
+                    Complex32::from_polar(1.0, ph)
+                } else {
+                    Complex32::new(0.0, 0.0)
+                };
                 s + Complex32::new(rng.gauss(), rng.gauss()) * noise
             })
             .collect()
@@ -739,7 +840,8 @@ mod tests {
         let mut ph = 0f32;
         let syms: Vec<Complex32> = (0..nsym)
             .map(|_| {
-                ph += [PI / 4.0, 3.0 * PI / 4.0, -PI / 4.0, -3.0 * PI / 4.0][(r.next() * 4.0) as usize % 4];
+                ph += [PI / 4.0, 3.0 * PI / 4.0, -PI / 4.0, -3.0 * PI / 4.0]
+                    [(r.next() * 4.0) as usize % 4];
                 Complex32::from_polar(1.0, ph)
             })
             .collect();
@@ -751,7 +853,11 @@ mod tests {
                 let mut acc = Complex32::new(0.0, 0.0);
                 for j in k.saturating_sub(2)..(k + 3).min(nsym) {
                     let d = (t - j as f32).abs();
-                    let w = if d < 1.0 { 0.5 + 0.5 * (PI * d).cos() } else { 0.0 };
+                    let w = if d < 1.0 {
+                        0.5 + 0.5 * (PI * d).cos()
+                    } else {
+                        0.0
+                    };
                     acc += syms[j] * w;
                 }
                 acc + Complex32::new(r.gauss(), r.gauss()) * 0.03

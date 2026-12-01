@@ -12,7 +12,11 @@ pub fn fcs(data: &[u8]) -> u16 {
     for &b in data {
         crc ^= b as u16;
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0x8408 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0x8408
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -70,7 +74,11 @@ impl Hdlc {
         let bytes: Vec<u8> = self
             .bits
             .chunks(8)
-            .map(|c| c.iter().enumerate().fold(0u8, |b, (i, &v)| b | ((v as u8) << i)))
+            .map(|c| {
+                c.iter()
+                    .enumerate()
+                    .fold(0u8, |b, (i, &v)| b | ((v as u8) << i))
+            })
             .collect();
         let (body, crc) = bytes.split_at(bytes.len() - 2);
         (fcs(body) == u16::from_le_bytes([crc[0], crc[1]])).then(|| body.to_vec())
@@ -88,9 +96,18 @@ pub struct Frame {
 }
 
 fn call(a: &[u8]) -> (String, bool, bool) {
-    let name: String = a[..6].iter().map(|&b| (b >> 1) as char).collect::<String>().trim_end().to_string();
+    let name: String = a[..6]
+        .iter()
+        .map(|&b| (b >> 1) as char)
+        .collect::<String>()
+        .trim_end()
+        .to_string();
     let ssid = (a[6] >> 1) & 0x0F;
-    let s = if ssid > 0 { format!("{name}-{ssid}") } else { name };
+    let s = if ssid > 0 {
+        format!("{name}-{ssid}")
+    } else {
+        name
+    };
     (s, a[6] & 0x80 != 0, a[6] & 1 != 0)
 }
 
@@ -115,7 +132,10 @@ pub fn decode(frame: &[u8]) -> Option<Frame> {
     if control & 0xEF != 0x03 || pid != 0xF0 {
         return None;
     }
-    let path = addrs[2..].iter().map(|(c, r)| if *r { format!("{c}*") } else { c.clone() }).collect();
+    let path = addrs[2..]
+        .iter()
+        .map(|(c, r)| if *r { format!("{c}*") } else { c.clone() })
+        .collect();
     Some(Frame {
         dest: addrs[0].0.clone(),
         source: addrs[1].0.clone(),
@@ -127,7 +147,10 @@ pub fn decode(frame: &[u8]) -> Option<Frame> {
 #[cfg(test)]
 pub fn encode_ui(source: &str, dest: &str, path: &[&str], info: &[u8]) -> Vec<u8> {
     let enc = |c: &str, last: bool| {
-        let (name, ssid) = c.split_once('-').map(|(n, s)| (n, s.parse::<u8>().unwrap())).unwrap_or((c, 0));
+        let (name, ssid) = c
+            .split_once('-')
+            .map(|(n, s)| (n, s.parse::<u8>().unwrap()))
+            .unwrap_or((c, 0));
         let mut a: Vec<u8> = format!("{name:<6}").bytes().map(|b| b << 1).collect();
         a.push(0x60 | (ssid << 1) | last as u8);
         a
@@ -174,10 +197,18 @@ mod tests {
 
     #[test]
     fn hdlc_round_trip() {
-        let frame = encode_ui("TA1ABC-9", "APRS", &["WIDE1-1", "WIDE2-1"], b">hello \x7e\xff");
+        let frame = encode_ui(
+            "TA1ABC-9",
+            "APRS",
+            &["WIDE1-1", "WIDE2-1"],
+            b">hello \x7e\xff",
+        );
         let mut h = Hdlc::default();
         let mut got = Vec::new();
-        let bits: Vec<bool> = FLAG_BITS.iter().chain(FLAG_BITS.iter()).copied()
+        let bits: Vec<bool> = FLAG_BITS
+            .iter()
+            .chain(FLAG_BITS.iter())
+            .copied()
             .chain(stuff(&with_fcs(&frame)))
             .chain(FLAG_BITS)
             .collect();

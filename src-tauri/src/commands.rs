@@ -145,7 +145,10 @@ pub fn stop(state: State<'_, AppState>) {
 }
 
 #[tauri::command]
-pub fn aprs_query(state: State<'_, AppState>, filter: Filter) -> Result<Vec<crate::aprs::AprsPacket>, String> {
+pub fn aprs_query(
+    state: State<'_, AppState>,
+    filter: Filter,
+) -> Result<Vec<crate::aprs::AprsPacket>, String> {
     state.log()?.aprs_query(&filter)
 }
 

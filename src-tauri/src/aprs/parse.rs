@@ -103,7 +103,11 @@ fn position(p: &mut AprsPacket, s: &str) {
         }
     }
     if b.len() >= 13 && !b[0].is_ascii_digit() {
-        let v91 = |x: &[u8]| x.iter().try_fold(0u32, |a, &c| (33..=124).contains(&c).then(|| a * 91 + (c - 33) as u32));
+        let v91 = |x: &[u8]| {
+            x.iter().try_fold(0u32, |a, &c| {
+                (33..=124).contains(&c).then(|| a * 91 + (c - 33) as u32)
+            })
+        };
         if let (Some(la), Some(lo)) = (v91(&b[1..5]), v91(&b[5..9])) {
             p.kind = "position".into();
             p.lat = Some(90.0 - la as f64 / 380_926.0);
@@ -146,14 +150,21 @@ fn mic_e(p: &mut AprsPacket, dest: &str, b: &[u8]) {
         b'K' | b'L' | b'Z' => Some(0),
         _ => None,
     };
-    let Some(ds) = d[..6].iter().map(|&c| digit(c)).collect::<Option<Vec<u8>>>() else {
+    let Some(ds) = d[..6]
+        .iter()
+        .map(|&c| digit(c))
+        .collect::<Option<Vec<u8>>>()
+    else {
         p.text = p.raw.clone();
         return;
     };
     let north = d[3] >= b'P';
     let lon_off = d[4] >= b'P';
     let west = d[5] >= b'P';
-    let lat = ds[0] as f64 * 10.0 + ds[1] as f64 + (ds[2] as f64 * 10.0 + ds[3] as f64 + (ds[4] as f64 * 10.0 + ds[5] as f64) / 100.0) / 60.0;
+    let lat = ds[0] as f64 * 10.0
+        + ds[1] as f64
+        + (ds[2] as f64 * 10.0 + ds[3] as f64 + (ds[4] as f64 * 10.0 + ds[5] as f64) / 100.0)
+            / 60.0;
     let mut deg = b[1] as i32 - 28;
     if lon_off {
         deg += 100;
@@ -181,7 +192,12 @@ mod tests {
     use super::*;
 
     fn frame(dest: &str, info: &[u8]) -> Frame {
-        Frame { dest: dest.into(), source: "TA1ABC-9".into(), path: vec!["WIDE1-1*".into()], info: info.to_vec() }
+        Frame {
+            dest: dest.into(),
+            source: "TA1ABC-9".into(),
+            path: vec!["WIDE1-1*".into()],
+            info: info.to_vec(),
+        }
     }
 
     #[test]
@@ -197,11 +213,17 @@ mod tests {
 
     #[test]
     fn timestamped_and_message_and_status() {
-        let p = parse(&frame("APRS", b"@092345z4903.50N/07201.75W_090/000g000t066"));
+        let p = parse(&frame(
+            "APRS",
+            b"@092345z4903.50N/07201.75W_090/000g000t066",
+        ));
         assert_eq!(p.kind, "weather");
         assert!((p.lon.unwrap() + 72.029166).abs() < 1e-4);
         let m = parse(&frame("APRS", b":TA2XYZ   :Merhaba{12"));
-        assert_eq!((m.kind.as_str(), m.name.as_str(), m.text.as_str()), ("message", "TA2XYZ", "Merhaba"));
+        assert_eq!(
+            (m.kind.as_str(), m.name.as_str(), m.text.as_str()),
+            ("message", "TA2XYZ", "Merhaba")
+        );
         let s = parse(&frame("APRS", b">Ankara"));
         assert_eq!((s.kind.as_str(), s.text.as_str()), ("status", "Ankara"));
     }
@@ -226,7 +248,10 @@ mod tests {
 
     #[test]
     fn object() {
-        let p = parse(&frame("APRS", b";LEADER   *092345z4903.50N/07201.75W>088/036"));
+        let p = parse(&frame(
+            "APRS",
+            b";LEADER   *092345z4903.50N/07201.75W>088/036",
+        ));
         assert_eq!((p.kind.as_str(), p.name.as_str()), ("object", "LEADER"));
         assert!(p.lat.is_some());
     }

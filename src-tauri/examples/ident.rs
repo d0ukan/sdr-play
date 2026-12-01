@@ -2,13 +2,20 @@
 //! Usage: cargo run --release --example ident -- <file.iq> [mode]
 //! File name: <center_hz>_<vfo_offset_hz>_<unix>.iq (u8 I/Q, 2.4 MS/s).
 
-use sdr_play_lib::dsp::{self, demod::{Demodulator, Mode}};
+use sdr_play_lib::dsp::{
+    self,
+    demod::{Demodulator, Mode},
+};
 use sdr_play_lib::ident::{diagnose, Analyzer};
 use std::io::Read;
 
 fn main() {
     let path = std::env::args().nth(1).expect("usage: ident <file.iq>");
-    let name = std::path::Path::new(&path).file_stem().unwrap().to_string_lossy().to_string();
+    let name = std::path::Path::new(&path)
+        .file_stem()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
     let parts: Vec<&str> = name.split('_').collect();
     let center: i64 = parts[0].parse().unwrap();
     let offset: i64 = parts[1].parse().unwrap();
