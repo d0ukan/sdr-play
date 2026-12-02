@@ -46,7 +46,7 @@ export interface StartConfig {
   aprs: boolean;
 }
 
-export type Protocol = "dmr" | "p25" | "nxdn" | "dstar" | "ysf" | "dpmr" | "fm" | "am";
+export type Protocol = "dmr" | "p25" | "nxdn" | "dstar" | "ysf" | "dpmr" | "m17" | "fm" | "am";
 /** Analog fallbacks among the protocol toggles. */
 export const isAnalog = (p: Protocol) => p === "fm" || p === "am";
 export const setProtocols = (protocols: Protocol[]) => invoke<void>("set_protocols", { protocols });

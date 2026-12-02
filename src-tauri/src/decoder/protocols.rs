@@ -4,7 +4,7 @@
 use serde::Deserialize;
 
 /// Set of protocols, from the UI as names: "dmr", "p25", "nxdn", "dstar", "ysf",
-/// "dpmr", "fm" and "am" (analog heard when no digital call is decoded).
+/// "dpmr", "m17", "fm" and "am" (analog heard when no digital call is decoded).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(from = "Vec<String>")]
 pub struct Protocols(pub u32);
@@ -18,7 +18,8 @@ impl Protocols {
     pub const DPMR: u32 = 32;
     pub const FM: u32 = 64;
     pub const AM: u32 = 128;
-    const DIGITAL: u32 = 63;
+    pub const M17: u32 = 256;
+    const DIGITAL: u32 = 63 | Self::M17;
 
     pub fn has_fm(self) -> bool {
         self.0 & Self::FM != 0
@@ -44,6 +45,7 @@ impl Protocols {
             Self::DSTAR => "-fd",
             Self::YSF => "-fy",
             Self::DPMR => "-fm",
+            Self::M17 => "-fz",
             _ => "-fa",
         }
     }
@@ -67,6 +69,8 @@ impl Protocols {
             Self::YSF
         } else if l.starts_with("DPMR") {
             Self::DPMR
+        } else if l.starts_with("M17") {
+            Self::M17
         } else {
             return None;
         })
@@ -90,6 +94,7 @@ impl From<Vec<String>> for Protocols {
                 "dstar" => Self::DSTAR,
                 "ysf" => Self::YSF,
                 "dpmr" => Self::DPMR,
+                "m17" => Self::M17,
                 "fm" => Self::FM,
                 "am" => Self::AM,
                 _ => 0,
@@ -123,6 +128,9 @@ mod tests {
         assert_eq!(p(&["dstar"]).dsd_flag(), "-fd");
         assert_eq!(p(&["p25", "nxdn"]).dsd_flag(), "-fa");
         assert_eq!(p(&["fm"]).dsd_flag(), "-ft");
+        assert_eq!(p(&["m17"]).dsd_flag(), "-fz");
+        assert_eq!(p(&["m17", "fm"]).dsd_flag(), "-fz");
+        assert_eq!(p(&["dmr", "m17"]).dsd_flag(), "-fa");
     }
 
     #[test]
@@ -132,7 +140,9 @@ mod tests {
         assert!(only_p25.allows("P25p2"));
         assert!(!only_p25.allows("DMR"));
         assert!(!only_p25.allows("M17"));
-        let all = p(&["dmr", "p25", "nxdn", "dstar", "ysf", "dpmr"]);
-        assert!(all.allows("M17"));
+        assert!(p(&["m17"]).allows("M17"));
+        assert!(!p(&["m17"]).allows("DMR"));
+        let all = p(&["dmr", "p25", "nxdn", "dstar", "ysf", "dpmr", "m17"]);
+        assert!(all.allows("X2-TDMA"));
     }
 }

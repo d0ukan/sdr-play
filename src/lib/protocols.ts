@@ -8,6 +8,7 @@ export const PROTOCOLS: { id: Protocol; label: string }[] = [
   { id: "dstar", label: "D-Star" },
   { id: "ysf", label: "YSF" },
   { id: "dpmr", label: "dPMR" },
+  { id: "m17", label: "M17" },
   { id: "fm", label: "FM" },
   { id: "am", label: "AM" },
 ];

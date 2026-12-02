@@ -184,8 +184,8 @@ pub fn analyze(iq: &[Complex32], if_rate: f32) -> Ident {
 
     if bw < 1_500.0 && dev < 400.0 {
         id.family = "carrier".into();
-        id.label = "TaÅŸÄ±yÄ±cÄ± (modÃ¼lasyonsuz)".into();
-        id.note = "Sabit sinyal: parazit, iÅŸaret ya da boÅŸta bir verici olabilir".into();
+        id.label = "Taşıyıcı (modülasyonsuz)".into();
+        id.note = "Sabit sinyal: parazit, işaret ya da boşta bir verici olabilir".into();
         return id;
     }
 
@@ -209,7 +209,7 @@ pub fn analyze(iq: &[Complex32], if_rate: f32) -> Ident {
                     _ => "P25 Faz 1 (LSM/simulcast)".into(),
                 };
                 if rate as u32 == 18_000 && !(15_000.0..=30_000.0).contains(&bw) {
-                    id.note = "Bant geniÅŸliÄŸi TETRA iÃ§in alÄ±ÅŸÄ±lmadÄ±k".into();
+                    id.note = "Bant genişliği TETRA için alışılmadık".into();
                 }
                 return id;
             }
@@ -241,7 +241,7 @@ pub fn analyze(iq: &[Complex32], if_rate: f32) -> Ident {
     id.family = "fm".into();
     id.deviation_hz = Some(dev);
     id.label = if bw > 60_000.0 {
-        "GeniÅŸ FM (yayÄ±n)".into()
+        "Geniş FM (yayın)".into()
     } else {
         "Analog FM".into()
     };
@@ -250,7 +250,7 @@ pub fn analyze(iq: &[Complex32], if_rate: f32) -> Ident {
     let total = fv.iter().map(|v| v * v).sum::<f32>().max(1e-12);
     let afsk = (tone(1200.0) + tone(2200.0)) / total;
     if afsk > 0.25 {
-        id.note = "Veri tonlarÄ±: AFSK 1200 (APRS / paket)".into();
+        id.note = "Veri tonları: AFSK 1200 (APRS / paket)".into();
     }
     id
 }
@@ -464,15 +464,15 @@ fn name_fsk(levels: u8, rate: f32, dev: f32, tdma: bool, bw: f32) -> (String, St
         (4, 4800) if tdma => s("DMR", "4FSK 4800, zaman dilimli (TDMA)"),
         (4, 4800) if dev < 2_200.0 => s(
             "DMR veya P25 Faz 1",
-            "4FSK 4800, sÃ¼rekli yayÄ±n (rÃ¶le/baz olabilir)",
+            "4FSK 4800, sürekli yayın (röle/baz olabilir)",
         ),
-        (4, 4800) => s("NXDN96, YSF veya M17", "4FSK 4800, geniÅŸ sapma"),
+        (4, 4800) => s("NXDN96, YSF veya M17", "4FSK 4800, geniş sapma"),
         (4, 2400) => s("NXDN48 veya dPMR", "4FSK 2400, 6.25 kHz kanal"),
         (4, 6000) => s("P25 Faz 2 (telsiz)", "H-CPM 6000"),
         (4, r) => (format!("4FSK {r}"), "bilinmeyen dijital ses/veri".into()),
         (2, 4800) if dev < 1_800.0 => s("D-Star", "GMSK 4800"),
         (2, 512) | (2, 1200) | (2, 2400) if dev > 3_000.0 || bw > 9_000.0 => {
-            s("Ã‡aÄŸrÄ± cihazÄ± (POCSAG/FLEX)", "2FSK veri")
+            s("Çağrı cihazı (POCSAG/FLEX)", "2FSK veri")
         }
         (2, 9600) => s("9600 bps paket veri", "2FSK/G3RUH"),
         (2, r) => (format!("2FSK {r}"), "dijital veri".into()),
@@ -798,7 +798,7 @@ mod tests {
         let mut r = Rng(3);
         let f = fsk(&[-4500.0, 4500.0], 1200.0, 0.6, &mut r);
         let id = run(&fm(&f, |_| true, 0.05, &mut r));
-        assert_eq!(id.label, "Ã‡aÄŸrÄ± cihazÄ± (POCSAG/FLEX)", "{id:?}");
+        assert_eq!(id.label, "Çağrı cihazı (POCSAG/FLEX)", "{id:?}");
         assert_eq!(id.levels, Some(2));
     }
 
